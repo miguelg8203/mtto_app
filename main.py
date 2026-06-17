@@ -585,8 +585,9 @@ textarea.form-control{resize:vertical;}
     <div class="nav-item" onclick="goPage('tecnicos',this)"><span class="ico">&#128100;</span> Técnicos</div>
     <div class="nav-item" onclick="goPage('config',this)"><span class="ico">&#9881;</span> Config</div>
   </div>
-  <div class="sb-footer">
-    <span id="sf-total">0</span> equipos &bull; <span id="sf-fecha">--</span>
+  <div class="sb-footer" style="display:flex;align-items:center;justify-content:space-between;">
+    <div><span id="sf-total">0</span> equipos &bull; <span id="sf-fecha">--</span></div>
+    <button onclick="cerrarSesion()" title="Cerrar sesión" style="background:transparent;border:none;color:var(--td);cursor:pointer;font-size:13px;padding:2px 4px;" onmouseover="this.style.color='var(--red)'" onmouseout="this.style.color='var(--td)'">&#128682;</button>
   </div>
 </div>
 
@@ -1955,6 +1956,14 @@ function mostrarTareaFreq(){
   const iv = (eq.intervenciones||[]).find(i=>i.frecuencia===freq);
   if(iv&&iv.tarea){ hint.textContent='📋 '+iv.tarea; hint.style.display='block'; }
   else { hint.style.display='none'; }
+}
+
+function cerrarSesion(){
+  if(!confirm('¿Cerrar sesión?')) return;
+  document.getElementById('login-user').value='';
+  document.getElementById('login-pass').value='';
+  document.getElementById('login-error').textContent='';
+  document.getElementById('login-overlay').classList.remove('hidden');
 }
 
 </script>
