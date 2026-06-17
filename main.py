@@ -987,7 +987,7 @@ textarea.form-control{resize:vertical;}
 </div>
 
 <!-- MODAL EQUIPO CRUD -->
-<div class="modal-overlay" id="eq-modal-overlay" onclick="closeEqModal(event)">
+<div class="modal-overlay" id="eq-modal-overlay">
   <div class="modal" style="width:680px;">
     <div class="modal-header">
       <div class="modal-title">
@@ -1572,7 +1572,7 @@ function guardarEquipo(){
   saveEquipo(aId,eq); cambiarArea(currentArea); closeEqModal(); alert('✅ Equipo guardado');
 }
 function eliminarEquipo(){ const editId=document.getElementById('eq-edit-id').value; if(!editId) return; if(!confirm('¿Eliminar este equipo?')) return; deleteEquipo(currentArea,parseInt(editId)); cambiarArea(currentArea); closeEqModal(); }
-function closeEqModal(e){ if(!e||e.target===document.getElementById('eq-modal-overlay')) document.getElementById('eq-modal-overlay').classList.remove('on'); }
+function closeEqModal(e){ if(!e) document.getElementById('eq-modal-overlay').classList.remove('on'); }
 
 async function renderAreas(){
   const areas=getAreas();
