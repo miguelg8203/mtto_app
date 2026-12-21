@@ -608,9 +608,9 @@ textarea.form-control{resize:vertical;}
     <div class="nav-item" onclick="goPage('graficas',this)"><span class="ico">&#128200;</span> Gráficas</div>
     <div class="nav-item" onclick="goPage('reportes',this)"><span class="ico">&#128196;</span> Reportes</div>
     <div class="nav-sep"></div>
-    <div class="nav-item" onclick="goPage('areas',this)"><span class="ico">&#127970;</span> Áreas</div>
-    <div class="nav-item" onclick="goPage('tecnicos',this)"><span class="ico">&#128100;</span> Técnicos</div>
-    <div class="nav-item" onclick="goPage('config',this)"><span class="ico">&#9881;</span> Config</div>
+    <div class="nav-item nav-admin" onclick="goPage('areas',this)"><span class="ico">&#127970;</span> Áreas</div>
+    <div class="nav-item nav-admin" onclick="goPage('tecnicos',this)"><span class="ico">&#128100;</span> Técnicos</div>
+    <div class="nav-item nav-admin" onclick="goPage('config',this)"><span class="ico">&#9881;</span> Config</div>
   </div>
   <div class="sb-footer" style="display:flex;align-items:center;justify-content:space-between;">
     <div><span id="sf-total">0</span> equipos &bull; <span id="sf-fecha">--</span></div>
@@ -1277,6 +1277,7 @@ function renderAll(){
 }
 
 function goPage(id,el){
+  if(window._esDemo && ['areas','tecnicos','config'].includes(id)) return;
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('on'));
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('on'));
   document.getElementById('page-'+id).classList.add('on');
@@ -1853,8 +1854,15 @@ function doLogin(){
     return;
   }
 
+  window._esDemo = (user==='Demo');
+  aplicarRol();
   document.getElementById('login-overlay').classList.add('hidden');
   err.textContent='';
+}
+
+function aplicarRol(){
+  document.querySelectorAll('.nav-admin').forEach(n=>{ n.style.display = window._esDemo ? 'none' : ''; });
+  if(window._esDemo){ const p=document.querySelector('.page.on'); if(p && ['page-areas','page-tecnicos','page-config'].includes(p.id)) goPage('dashboard',document.querySelector('.nav-item')); }
 }
 
 function checkLogin(){
@@ -1999,6 +2007,7 @@ function cerrarSesion(){
   document.getElementById('login-user').value='';
   document.getElementById('login-pass').value='';
   document.getElementById('login-error').textContent='';
+  window._esDemo=false; aplicarRol();
   document.getElementById('login-overlay').classList.remove('hidden');
 }
 
