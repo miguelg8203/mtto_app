@@ -993,10 +993,6 @@ textarea.form-control{resize:vertical;}
       <button class="login-btn" onclick="doLogin()">🔐 Ingresar</button>
       <div class="login-error" id="login-error"></div>
     </div>
-    <div style="margin-top:12px;background:#0f1218;border:1px solid #1e2535;border-radius:8px;padding:10px 16px;text-align:center;">
-      <div style="font-size:10px;color:#4a5568;margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px;">Acceso Demo</div>
-      <div style="font-size:12px;color:#6b7a8d;">Usuario: <b style="color:#3b82f6;">Admin</b> &nbsp;|&nbsp; Contraseña: <b style="color:#3b82f6;">admin2026</b></div>
-    </div>
     <div class="login-footer">
       <p>Desarrollado por</p>
       <span>Miguel Gutiérrez</span>
@@ -1838,7 +1834,7 @@ function toggleSidebar(){
 // ── LOGIN ────────────────────────────────────────────
 // ── CREDENCIALES DEMO ────────────────────────────────
 const DEMO_USER = 'Admin';
-const DEMO_PASS = 'admin2026';
+const DEMO_PASS = 'cielo1112';
 
 function doLogin(){
   const user = document.getElementById('login-user').value.trim();
