@@ -579,6 +579,7 @@ textarea.form-control{resize:vertical;}
 /* AREA INDICATOR */
 .area-indicator{display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--s2);border:1px solid var(--bd);border-radius:8px;font-size:12px;color:var(--t);}
 .area-dot{width:8px;height:8px;border-radius:50%;}
+body.demo [onclick*="openEqModal"],body.demo [onclick*="eliminarEquipo"],body.demo [onclick*="eliminarRegistro"],body.demo [onclick*="editarRegistro"],body.demo [onclick*="irRegistrar"],body.demo [onclick*="goPage('registro'"]{display:none !important;}
 </style>
 </head>
 <body>
@@ -1277,7 +1278,7 @@ function renderAll(){
 }
 
 function goPage(id,el){
-  if(window._esDemo && ['areas','tecnicos','config'].includes(id)) return;
+  if(window._esDemo && ['areas','tecnicos','config','registro'].includes(id)) return;
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('on'));
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('on'));
   document.getElementById('page-'+id).classList.add('on');
@@ -1860,9 +1861,22 @@ function doLogin(){
   err.textContent='';
 }
 
+(function(){
+  const _f=window.fetch.bind(window);
+  window.fetch=function(u,o){
+    const m=((o&&o.method)||'GET').toUpperCase();
+    if(window._esDemo && m!=='GET' && String(u).indexOf('/api/')===0){
+      alert('Modo demo: solo lectura, no se pueden guardar cambios.');
+      return Promise.resolve(new Response('{"detail":"demo"}',{status:403,headers:{'Content-Type':'application/json'}}));
+    }
+    return _f(u,o);
+  };
+})();
+
 function aplicarRol(){
+  document.body.classList.toggle('demo',!!window._esDemo);
   document.querySelectorAll('.nav-admin').forEach(n=>{ n.style.display = window._esDemo ? 'none' : ''; });
-  if(window._esDemo){ const p=document.querySelector('.page.on'); if(p && ['page-areas','page-tecnicos','page-config'].includes(p.id)) goPage('dashboard',document.querySelector('.nav-item')); }
+  if(window._esDemo){ const p=document.querySelector('.page.on'); if(p && ['page-areas','page-tecnicos','page-config','page-registro'].includes(p.id)) goPage('dashboard',document.querySelector('.nav-item')); }
 }
 
 function checkLogin(){
