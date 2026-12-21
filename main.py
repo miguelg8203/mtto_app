@@ -993,6 +993,10 @@ textarea.form-control{resize:vertical;}
       <button class="login-btn" onclick="doLogin()">🔐 Ingresar</button>
       <div class="login-error" id="login-error"></div>
     </div>
+    <div style="margin-top:12px;background:#0f1218;border:1px solid #1e2535;border-radius:8px;padding:10px 16px;text-align:center;">
+      <div style="font-size:10px;color:#4a5568;margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px;">Acceso Demo</div>
+      <div style="font-size:12px;color:#6b7a8d;">Usuario: <b style="color:#3b82f6;">Demo</b> &nbsp;|&nbsp; Contraseña: <b style="color:#3b82f6;">demo1234</b></div>
+    </div>
     <div class="login-footer">
       <p>Desarrollado por</p>
       <span>Miguel Gutiérrez</span>
@@ -1843,7 +1847,7 @@ function doLogin(){
 
   if(!user){ err.textContent='Ingresa tu usuario.'; return; }
 
-  if(user !== DEMO_USER || pass !== DEMO_PASS){
+  if(!((user === DEMO_USER && pass === DEMO_PASS) || (user === 'Demo' && pass === 'demo1234'))){
     err.textContent='Usuario o contraseña incorrectos.';
     document.getElementById('login-pass').value='';
     return;
