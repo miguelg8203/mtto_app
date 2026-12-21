@@ -57,8 +57,6 @@ def init_db():
     except Exception as e:
         print("DB init error:", e)
 
-init_db()
-
 class TecnicoIn(BaseModel):
     nombre: str
     cargo: str
@@ -186,6 +184,8 @@ def seed_equipos_extra():
         cur.close(); conn.close()
     except Exception as ex:
         print("seed_equipos_extra error:", ex)
+
+init_db()
 
 class EquipoIn(BaseModel):
     id: int = 0
