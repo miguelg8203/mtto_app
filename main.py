@@ -1899,7 +1899,7 @@ async function renderGraficas(){
   document.getElementById('chart-tabla-areas').innerHTML=`<table style="width:100%;border-collapse:collapse;"><thead><tr style="background:var(--s2);"><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:left;">Área</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;">Equipos</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;color:var(--red);">Venc.</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;color:var(--yellow);">Próx.</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;color:var(--green);">OK</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;">Cumplim.</th></tr></thead><tbody>${aStats.map(s=>{ const tot=s.v+s.p+s.ok; const pct=tot>0?Math.round(s.ok/tot*100):0; const col=pct>=80?'var(--green)':pct>=50?'var(--yellow)':'var(--red)'; return `<tr><td style="padding:8px 12px;border-top:1px solid var(--bd);font-size:12px;">${s.a.icono} <b style="color:var(--tb);">${s.a.nombre}</b></td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;">${getEquipos(s.a.id).length}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;color:var(--red);">${s.v}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;color:var(--yellow);">${s.p}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;color:var(--green);">${s.ok}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;"><span style="font-size:12px;font-weight:700;color:${col};">${pct}%</span></td></tr>`; }).join('')}</tbody></table>`;
 }
 
-let _actCache=[], actPage=1; const ACT_PER=25;
+let _actCache=[], _actView=[], actPage=1; const ACT_PER=25;
 async function fetchActs(){
   try{ const r=await fetch('/api/actividades'); const d=await r.json(); _actCache=Array.isArray(d)?d:[]; }
   catch(e){ _actCache=[]; }
@@ -1914,20 +1914,35 @@ function _fillSel(id,vals,first){
   el.innerHTML='<option value="">'+first+'</option>'+vals.map(v=>'<option value="'+_esc(v.v)+'">'+_esc(v.l)+'</option>').join('');
   el.value=vals.some(v=>v.v===cur)?cur:'';
 }
+async function planVencidas(){
+  const areas=getAreas(), out=[], mapA={LB:'BENEFICIO',CO:'CORRALES',DS:'DESPOSTE',AMB:'AMBIENTAL',LOG:'LOGISTICA',SERV:'SERVICIOS'};
+  for(const a of areas){ if(!_equiposCache[a.id]) await fetchEquipos(a.id); }
+  areas.forEach(a=>getEquipos(a.id).forEach(e=>{
+    calcIntervenciones(e.intervenciones).forEach(iv=>{
+      if(iv.estado!=='VENCIDO') return;
+      const c=String(e.categoria||'').toUpperCase();
+      out.push({id:'P-'+a.id+'-'+e.id+'-'+iv.frecuencia,origen:'PLAN',fecha:iv.proxima_fecha,equipo:e.descripcion,actividad:'Plan preventivo '+iv.frecuencia+(iv.tarea?': '+iv.tarea:''),criticidad:c==='ALTO'?'ALTA':c==='MEDIO'?'MEDIA':'BAJA',rime:'',area:mapA[a.id]||String(a.nombre).toUpperCase(),clasificacion:'PLAN PREVENTIVO',especialidad:'',responsable:'',supervisor:'',fecha_ejec:'',observaciones:'',area_id:a.id,eq_id:e.id});
+    });
+  }));
+  return out;
+}
+function actDiasAtraso(a){ return Math.round((TODAY-new Date(a.fecha+'T00:00:00'))/864e5); }
 async function renderActividades(){
   await fetchActs();
-  const uniq=k=>Array.from(new Set(_actCache.map(a=>a[k]).filter(Boolean))).sort();
+  let plan=[]; try{ plan=await planVencidas(); }catch(e){ plan=[]; }
+  _actView=_actCache.concat(plan);
+  const uniq=k=>Array.from(new Set(_actView.map(a=>a[k]).filter(Boolean))).sort();
   _fillSel('act-area',uniq('area').map(v=>({v,l:v})),'Todas las áreas');
   _fillSel('act-clas',uniq('clasificacion').map(v=>({v,l:v})),'Toda clasificación');
   _fillSel('act-resp',uniq('responsable').map(v=>({v,l:v})),'Todo responsable');
-  const meses=Array.from(new Set(_actCache.map(a=>String(a.fecha||'').slice(0,7)).filter(Boolean))).sort().reverse();
+  const meses=Array.from(new Set(_actView.map(a=>String(a.fecha||'').slice(0,7)).filter(Boolean))).sort().reverse();
   _fillSel('act-mes',meses.map(m=>({v:m,l:new Date(m+'-01T00:00:00').toLocaleDateString('es-CO',{month:'long',year:'numeric'})})),'Todos los meses');
   document.getElementById('act-dl-resp').innerHTML=Array.from(new Set(_actCache.flatMap(a=>[a.responsable,a.supervisor]).filter(Boolean))).sort().map(n=>'<option value="'+_esc(n)+'">').join('');
   renderActTabla();
 }
 function renderActTabla(){
   const fa=document.getElementById('act-area').value, fe=document.getElementById('act-estado').value, fc=document.getElementById('act-clas').value, fr=document.getElementById('act-resp').value, fm=document.getElementById('act-mes').value, q=document.getElementById('act-q').value.toLowerCase();
-  const rows=_actCache.filter(a=>{
+  const rows=_actView.filter(a=>{
     if(fa&&a.area!==fa) return false;
     if(fc&&a.clasificacion!==fc) return false;
     if(fr&&a.responsable!==fr) return false;
@@ -1936,8 +1951,11 @@ function renderActTabla(){
     if(q&&!(String(a.equipo).toLowerCase().includes(q)||String(a.actividad).toLowerCase().includes(q))) return false;
     return true;
   });
+  const rk={ATRASADA:0,PENDIENTE:1,EJECUTADA:2};
+  rows.sort((x,y)=>{ const sx=actEstado(x), sy=actEstado(y); if(rk[sx]!==rk[sy]) return rk[sx]-rk[sy]; if(sx==='EJECUTADA') return String(y.fecha_ejec).localeCompare(String(x.fecha_ejec)); return String(x.fecha).localeCompare(String(y.fecha)); });
   let ej=0,pe=0,at=0; rows.forEach(a=>{ const s=actEstado(a); if(s==='EJECUTADA')ej++; else if(s==='ATRASADA')at++; else pe++; });
-  const pct=rows.length?Math.round(ej/rows.length*100):0;
+  const prg=rows.filter(a=>a.origen!=='PLAN'&&a.origen!=='GLPI'), prgEj=prg.filter(a=>actEstado(a)==='EJECUTADA').length;
+  const pct=prg.length?Math.round(prgEj/prg.length*100):0;
   const kp=(v,l,c)=>'<div class="stat-card '+c+'"><div class="stat-val">'+v+'</div><div class="stat-lbl">'+l+'</div></div>';
   document.getElementById('act-kpis').innerHTML=kp(rows.length,'Actividades','blue')+kp(ej,'Ejecutadas','green')+kp(pe,'Pendientes','yellow')+kp(at,'Atrasadas','red')+kp(pct+'%','Cumplimiento','blue');
   const pages=Math.ceil(rows.length/ACT_PER)||1; if(actPage>pages) actPage=pages;
@@ -1954,8 +1972,8 @@ function renderActTabla(){
       +'<td>'+(a.criticidad?'<span class="cat-badge '+(crC[a.criticidad]||'')+'">'+_esc(a.criticidad)+(a.rime?' · '+_esc(a.rime):'')+'</span>':'--')+'</td>'
       +'<td style="font-size:11px;">'+_esc(a.responsable||'--')+'</td>'
       +'<td style="font-size:11px;white-space:nowrap;">'+(a.fecha_ejec?fmtDate(a.fecha_ejec):'--')+'</td>'
-      +'<td><span class="status-badge '+stC[s]+'">'+stL[s]+'</span></td>'
-      +'<td><button class="btn-icon" onclick="openActModal('+a.id+')" title="Editar">✏️</button></td></tr>';
+      +'<td><span class="status-badge '+stC[s]+'">'+stL[s]+(s==='ATRASADA'?' · '+actDiasAtraso(a)+' d':'')+'</span></td>'
+      +'<td>'+(a.origen==='PLAN'?'<button class="btn-icon" onclick="irRegistrar(&#39;'+a.area_id+'&#39;,'+a.eq_id+')" title="Registrar ejecución">📝</button>':'<button class="btn-icon" onclick="openActModal('+a.id+')" title="Editar">✏️</button>')+'</td></tr>';
   }).join('')||'<tr><td colspan="10" class="empty">Sin resultados</td></tr>';
   document.getElementById('act-info').textContent=rows.length+' actividades (pág '+actPage+'/'+pages+')';
   let pg='';
