@@ -426,6 +426,8 @@ html,body{height:100%;background:var(--bg);font-family:var(--f);color:var(--t);f
 .sb-logo{padding:16px;border-bottom:1px solid var(--bd);}
 .sb-logo h1{font-size:14px;font-weight:700;color:var(--tb);line-height:1.3;}
 .sb-logo p{font-size:11px;color:var(--td);margin-top:2px;}
+body.light{--bg:#eef2f8;--s1:#ffffff;--s2:#f4f7fb;--s3:#e6ecf5;--bd:#d3dbe8;--bd2:#c0cadb;--t:#26344a;--td:#5b6a80;--tb:#0f1a2e;}
+body.light .login-overlay{--bg:#0a0c10;}
 .sb-logo .year{display:inline-block;background:var(--blue);color:#fff;font-size:10px;font-weight:700;padding:2px 7px;border-radius:10px;margin-top:5px;}
 
 /* AREA SELECTOR */
@@ -782,6 +784,7 @@ body.demo [onclick*="openActModal"],body.demo [onclick*="eliminarActividad"],bod
       <span id="topbar-area-name">Línea de Beneficio</span>
     </div>
 
+    <button class="notif-btn" onclick="toggleTema()" id="tema-btn" title="Modo claro / oscuro" style="margin-right:8px;">&#9728;&#65039;</button>
     <button class="notif-btn" onclick="toggleNotif()" id="notif-btn">
       &#128276;
       <div class="notif-dot" id="notif-dot"></div>
@@ -2133,7 +2136,7 @@ function informeHTML(D,light){
 async function renderInforme(){
   const el=document.getElementById('informe-content');
   el.innerHTML='<div style="padding:20px;color:var(--td);">Generando informe...</div>';
-  try{ _informeD=await datosInforme(); el.innerHTML=informeHTML(_informeD,false); }
+  try{ _informeD=await datosInforme(); el.innerHTML=informeHTML(_informeD,document.body.classList.contains('light')); }
   catch(e){ el.innerHTML='<div style="padding:20px;color:var(--red);">No se pudo generar el informe: '+_esc(e.message)+'</div>'; }
 }
 async function descargarInformePDF(){
@@ -2325,6 +2328,7 @@ function doLogin(){
   }
 
   window._esDemo = (user==='Demo');
+  lsSet('mtto_sesion',{u:(user==='Demo'?'Demo':'Admin')});
   aplicarRol();
   document.getElementById('login-overlay').classList.add('hidden');
   err.textContent='';
@@ -2353,6 +2357,23 @@ function checkLogin(){
   // Siempre mostrar login para que el usuario se identifique
   document.getElementById('login-year').textContent   = cfg.year||'2026';
   document.getElementById('login-empresa').textContent = cfg.empresa||'Planta de Beneficio';
+  aplicarTema(ls('mtto_tema')==='claro');
+  const ses=ls('mtto_sesion');
+  if(ses && (ses.u==='Admin'||ses.u==='Demo')){
+    window._esDemo=(ses.u==='Demo');
+    aplicarRol();
+    document.getElementById('login-overlay').classList.add('hidden');
+  }
+}
+function aplicarTema(claro){
+  document.body.classList.toggle('light',!!claro);
+  const b=document.getElementById('tema-btn'); if(b) b.innerHTML=claro?'&#127769;':'&#9728;&#65039;';
+}
+function toggleTema(){
+  const claro=!document.body.classList.contains('light');
+  lsSet('mtto_tema',claro?'claro':'oscuro');
+  aplicarTema(claro);
+  if(document.getElementById('page-informe').classList.contains('on')) renderInforme();
 }
 
 // ── BUSCADOR DE EQUIPOS ───────────────────────────────
@@ -2490,6 +2511,7 @@ function cerrarSesion(){
   document.getElementById('login-user').value='';
   document.getElementById('login-pass').value='';
   document.getElementById('login-error').textContent='';
+  try{ localStorage.removeItem('mtto_sesion'); }catch(e){}
   window._esDemo=false; aplicarRol();
   document.getElementById('login-overlay').classList.remove('hidden');
 }
