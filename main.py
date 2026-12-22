@@ -689,6 +689,7 @@ body.demo [onclick*="openEqModal"],body.demo [onclick*="eliminarEquipo"],body.de
     <div class="nav-sep"></div>
     <div class="nav-item" onclick="goPage('graficas',this)"><span class="ico">&#128200;</span> Gráficas</div>
     <div class="nav-item" onclick="goPage('reportes',this)"><span class="ico">&#128196;</span> Reportes</div>
+    <div class="nav-item" onclick="goPage('informe',this)"><span class="ico">&#128202;</span> Informe</div>
     <div class="nav-sep"></div>
     <div class="nav-item nav-admin" onclick="goPage('areas',this)"><span class="ico">&#127970;</span> Áreas</div>
     <div class="nav-item nav-admin" onclick="goPage('tecnicos',this)"><span class="ico">&#128100;</span> Técnicos</div>
@@ -960,6 +961,10 @@ body.demo [onclick*="openEqModal"],body.demo [onclick*="eliminarEquipo"],body.de
     </div>
 
     <!-- REPORTES -->
+    <div class="page" id="page-informe">
+      <div class="filter-bar"><button class="btn-primary" onclick="descargarInformePDF()">&#11015; Descargar PDF</button></div>
+      <div id="informe-content" style="padding:4px 2px 24px;"></div>
+    </div>
     <div class="page" id="page-reportes">
       <div class="stat-grid">
         <div class="stat-card blue"><div class="stat-val" id="rp-total-eq">0</div><div class="stat-lbl">Total Equipos</div></div>
@@ -1364,12 +1369,13 @@ function goPage(id,el){
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('on'));
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('on'));
   document.getElementById('page-'+id).classList.add('on');
-  const titles={dashboard:'Dashboard',alertas:'Alertas',equipos:'Equipos',calendario:'Calendario',registro:'Registrar Intervención',graficas:'Gráficas',reportes:'Reportes',areas:'Áreas',tecnicos:'Técnicos',config:'Configuración'};
+  const titles={dashboard:'Dashboard',alertas:'Alertas',equipos:'Equipos',calendario:'Calendario',registro:'Registrar Intervención',graficas:'Gráficas',reportes:'Reportes',informe:'Informe',areas:'Áreas',tecnicos:'Técnicos',config:'Configuración'};
   document.getElementById('page-title').textContent=titles[id]||id;
   if(el) el.classList.add('on');
   if(id==='graficas') renderGraficas();
   if(id==='areas') renderAreas();
   if(id==='reportes') renderReportes();
+  if(id==='informe') renderInforme();
   if(id==='config'){ const cfg=getConfig(); document.getElementById('cfg-usuario').value=cfg.usuario||''; }
   if(id==='tecnicos'){ renderTecLista(); populateTecnicoSelect(); }
 }
@@ -1756,6 +1762,119 @@ async function renderGraficas(){
   const maxS=Math.max(...cs,1);
   document.getElementById('chart-proximas30').innerHTML=['Sem 1 (1-7d)','Sem 2 (8-14d)','Sem 3 (15-21d)','Sem 4 (22-30d)'].map((s,i)=>`<div class="bar-row"><div class="bar-label" style="width:120px;font-size:10px;">${s}</div><div class="bar-track"><div class="bar-fill" style="width:${Math.round(cs[i]/maxS*100)}%;background:${'#ef4444,#f59e0b,#8b5cf6,#3b82f6'.split(',')[i]};"><span>${cs[i]}</span></div></div></div>`).join('');
   document.getElementById('chart-tabla-areas').innerHTML=`<table style="width:100%;border-collapse:collapse;"><thead><tr style="background:var(--s2);"><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:left;">Área</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;">Equipos</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;color:var(--red);">Venc.</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;color:var(--yellow);">Próx.</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;color:var(--green);">OK</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;">Cumplim.</th></tr></thead><tbody>${aStats.map(s=>{ const tot=s.v+s.p+s.ok; const pct=tot>0?Math.round(s.ok/tot*100):0; const col=pct>=80?'var(--green)':pct>=50?'var(--yellow)':'var(--red)'; return `<tr><td style="padding:8px 12px;border-top:1px solid var(--bd);font-size:12px;">${s.a.icono} <b style="color:var(--tb);">${s.a.nombre}</b></td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;">${getEquipos(s.a.id).length}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;color:var(--red);">${s.v}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;color:var(--yellow);">${s.p}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;color:var(--green);">${s.ok}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;"><span style="font-size:12px;font-weight:700;color:${col};">${pct}%</span></td></tr>`; }).join('')}</tbody></table>`;
+}
+
+let _informeD=null;
+function _esc(t){ return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+async function datosInforme(){
+  const areas=getAreas();
+  for(const a of areas){ if(!_equiposCache[a.id]) await fetchEquipos(a.id); }
+  const regs=await getRegistros();
+  const items=[]; let totEq=0;
+  areas.forEach(a=>getEquipos(a.id).forEach(e=>{
+    totEq++;
+    const ivs=calcIntervenciones(e.intervenciones);
+    const cat=String(e.categoria||'').toUpperCase();
+    if(!ivs.length) items.push({a,e,cat,iv:{estado:'SIN',frecuencia:'-'}});
+    else ivs.forEach(iv=>items.push({a,e,cat,iv}));
+  }));
+  return {areas,regs:Array.isArray(regs)?regs:[],items,totEq};
+}
+function _st(list){
+  let v=0,p=0,ok=0,sin=0;
+  list.forEach(x=>{ const s=x.iv.estado; if(s==='VENCIDO')v++; else if(s==='PROXIMO')p++; else if(s==='OK')ok++; else sin++; });
+  const con=v+p+ok;
+  return {v,p,ok,sin,con,pct:con?Math.round((ok+p)/con*100):0};
+}
+function informeHTML(D,light){
+  const C=light?{card:'#f3f6fb',tx:'#1a2233',mut:'#5b6678',bd:'#d5dce8',blue:'#2563eb',red:'#dc2626',yel:'#d97706',grn:'#16a34a',bar:'#e3e8f1'}:{card:'#151922',tx:'#e8edf8',mut:'#8a97ad',bd:'#232b3d',blue:'#3b82f6',red:'#ef4444',yel:'#f59e0b',grn:'#10b981',bar:'#1c2130'};
+  const cfg=getConfig(), all=_st(D.items);
+  const box='background:'+C.card+';border:1px solid '+C.bd+';border-radius:10px;padding:14px;';
+  const h2=(n,t)=>'<h2 style="font-size:14px;color:'+C.blue+';margin:22px 0 10px;border-bottom:1px solid '+C.bd+';padding-bottom:6px;">'+n+'. '+t+'</h2>';
+  const kpi=(val,lab,col)=>'<div style="'+box+'flex:1;min-width:110px;text-align:center;"><div style="font-size:26px;font-weight:800;color:'+col+';">'+val+'</div><div style="font-size:10px;color:'+C.mut+';margin-top:2px;">'+lab+'</div></div>';
+  const th='text-align:left;padding:6px 8px;font-size:10px;color:'+C.mut+';border-bottom:1px solid '+C.bd+';';
+  const td='padding:6px 8px;font-size:11px;border-bottom:1px solid '+C.bd+';';
+  const bar=(pct,col)=>'<div style="background:'+C.bar+';border-radius:4px;height:10px;overflow:hidden;min-width:70px;"><div style="width:'+pct+'%;height:100%;background:'+col+';"></div></div>';
+  const colPct=p=>p>=80?C.grn:p>=50?C.yel:C.red;
+  // 1 resumen
+  let html='<div style="color:'+C.tx+';font-family:Arial,sans-serif;">';
+  html+='<div style="margin-bottom:14px;"><div style="font-size:20px;font-weight:800;">Informe de Mantenimiento Preventivo '+_esc(cfg.year||2026)+'</div><div style="font-size:11px;color:'+C.mut+';margin-top:4px;">'+_esc(cfg.empresa||'Planta de Beneficio')+' · Generado el '+new Date().toLocaleDateString('es-CO',{day:'2-digit',month:'long',year:'numeric'})+'</div></div>';
+  html+=h2(1,'Resumen general');
+  html+='<div style="display:flex;gap:10px;flex-wrap:wrap;">'+kpi(D.totEq,'Equipos',C.blue)+kpi(all.con,'Actividades con fecha',C.tx)+kpi(all.pct+'%','Al día',colPct(all.pct))+kpi(all.v,'Vencidas',C.red)+kpi(all.p,'Próximas (30 d)',C.yel)+kpi(all.ok,'Vigentes',C.grn)+'</div>';
+  html+='<div style="font-size:10px;color:'+C.mut+';margin-top:6px;">Al día = actividades vigentes o próximas sobre el total de actividades con fecha registrada. Equipos o frecuencias sin fecha: '+all.sin+'.</div>';
+  html+='<table style="width:100%;border-collapse:collapse;margin-top:12px;"><thead><tr><th style="'+th+'">Área</th><th style="'+th+'">Equipos</th><th style="'+th+'">Vencidas</th><th style="'+th+'">Próximas</th><th style="'+th+'">Vigentes</th><th style="'+th+'">Sin datos</th><th style="'+th+'width:25%;">Al día</th></tr></thead><tbody>';
+  D.areas.forEach(a=>{
+    const li=D.items.filter(x=>x.a.id===a.id), s=_st(li), ne=getEquipos(a.id).length;
+    html+='<tr><td style="'+td+'">'+_esc(a.nombre)+'</td><td style="'+td+'">'+ne+'</td><td style="'+td+'color:'+C.red+';font-weight:700;">'+s.v+'</td><td style="'+td+'color:'+C.yel+';font-weight:700;">'+s.p+'</td><td style="'+td+'color:'+C.grn+';font-weight:700;">'+s.ok+'</td><td style="'+td+'">'+s.sin+'</td><td style="'+td+'">'+(s.con?'<div style="display:flex;align-items:center;gap:6px;"><div style="flex:1;">'+bar(s.pct,colPct(s.pct))+'</div><b style="font-size:10px;">'+s.pct+'%</b></div>':'<span style="color:'+C.mut+';">Sin datos</span>')+'</td></tr>';
+  });
+  html+='</tbody></table>';
+  // 2 criticidad
+  html+=h2(2,'Criticidad');
+  const cats=[['ALTO','Alto impacto',C.red],['MEDIO','Medio impacto',C.yel],['BAJO','Bajo impacto',C.grn]];
+  html+='<div style="display:flex;gap:10px;flex-wrap:wrap;">';
+  cats.forEach(([k,lab,col])=>{
+    const li=D.items.filter(x=>x.cat===k), s=_st(li), neq=new Set(li.map(x=>x.a.id+'-'+x.e.id)).size;
+    html+='<div style="'+box+'flex:1;min-width:170px;border-top:3px solid '+col+';"><div style="font-size:12px;font-weight:700;color:'+col+';">'+lab+'</div><div style="font-size:22px;font-weight:800;margin:4px 0;">'+neq+' <span style="font-size:11px;font-weight:400;color:'+C.mut+';">equipos</span></div><div style="font-size:11px;color:'+C.mut+';line-height:1.6;">Vencidas: <b style="color:'+C.red+';">'+s.v+'</b> · Próximas: <b style="color:'+C.yel+';">'+s.p+'</b> · Vigentes: <b style="color:'+C.grn+';">'+s.ok+'</b></div><div style="margin-top:6px;">'+bar(s.pct,colPct(s.pct))+'<div style="font-size:10px;color:'+C.mut+';margin-top:2px;">'+s.pct+'% al día</div></div></div>';
+  });
+  html+='</div>';
+  const crit=D.items.filter(x=>x.cat==='ALTO'&&x.iv.estado==='VENCIDO').sort((a,b)=>a.iv.dias_para_proxima-b.iv.dias_para_proxima);
+  html+='<div style="font-size:12px;font-weight:700;margin:14px 0 6px;">Equipos de alto impacto con actividades vencidas ('+crit.length+')'+(crit.length>15?' · se muestran las 15 más atrasadas':'')+'</div>';
+  if(!crit.length) html+='<div style="font-size:11px;color:'+C.grn+';">Ninguno. Todos los equipos de alto impacto están al día.</div>';
+  else{
+    html+='<table style="width:100%;border-collapse:collapse;"><thead><tr><th style="'+th+'">Área</th><th style="'+th+'">Equipo</th><th style="'+th+'">Frecuencia</th><th style="'+th+'">Venció</th><th style="'+th+'">Atraso</th></tr></thead><tbody>';
+    crit.slice(0,15).forEach(x=>{ html+='<tr><td style="'+td+'">'+_esc(x.a.nombre)+'</td><td style="'+td+'">'+_esc(String(x.e.descripcion).substring(0,70))+'</td><td style="'+td+'">'+_esc(x.iv.frecuencia)+'</td><td style="'+td+'">'+fmtDate(x.iv.proxima_fecha)+'</td><td style="'+td+'color:'+C.red+';font-weight:700;">'+Math.abs(x.iv.dias_para_proxima)+' d</td></tr>'; });
+    html+='</tbody></table>';
+  }
+  // 3 planeacion
+  html+=h2(3,'Planeación: próximos vencimientos');
+  const meses=[], base=new Date(TODAY.getFullYear(),TODAY.getMonth(),1);
+  for(let i=0;i<12;i++){ const d=new Date(base.getFullYear(),base.getMonth()+i,1); meses.push({k:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'),lab:d.toLocaleDateString('es-CO',{month:'short',year:'2-digit'}),n:0,alto:0}); }
+  let atras=0, atrasAlto=0;
+  D.items.forEach(x=>{
+    if(x.iv.estado==='VENCIDO'){ atras++; if(x.cat==='ALTO')atrasAlto++; return; }
+    if(x.iv.estado!=='PROXIMO'&&x.iv.estado!=='OK') return;
+    const m=meses.find(m=>m.k===String(x.iv.proxima_fecha).slice(0,7));
+    if(m){ m.n++; if(x.cat==='ALTO')m.alto++; }
+  });
+  const filas=[{lab:'Atrasadas',n:atras,alto:atrasAlto,col:C.red}].concat(meses.map(m=>({lab:m.lab,n:m.n,alto:m.alto,col:C.blue})));
+  const mx=Math.max(1,...filas.map(f=>f.n));
+  html+='<div style="'+box+'">';
+  filas.forEach(f=>{ html+='<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px;"><div style="width:62px;font-size:10px;color:'+C.mut+';">'+f.lab+'</div><div style="flex:1;">'+bar(Math.round(f.n/mx*100),f.col)+'</div><div style="width:92px;font-size:10px;text-align:right;"><b>'+f.n+'</b> <span style="color:'+C.mut+';">('+f.alto+' alto)</span></div></div>'; });
+  html+='</div><div style="font-size:10px;color:'+C.mut+';margin-top:6px;">Cada actividad se cuenta en el mes de su próximo vencimiento (última fecha + ciclo de la frecuencia).</div>';
+  // 4 ejecucion
+  html+=h2(4,'Revisión de ejecución');
+  const anio=String(cfg.year||TODAY.getFullYear());
+  const regsAnio=D.regs.filter(r=>String(r.fecha||'').slice(0,4)===anio);
+  const m6=[]; for(let i=5;i>=0;i--){ const d=new Date(base.getFullYear(),base.getMonth()-i,1); m6.push({k:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'),lab:d.toLocaleDateString('es-CO',{month:'short',year:'2-digit'}),n:0}); }
+  D.regs.forEach(r=>{ const m=m6.find(m=>m.k===String(r.fecha||'').slice(0,7)); if(m)m.n++; });
+  const mx6=Math.max(1,...m6.map(m=>m.n));
+  html+='<div style="display:flex;gap:10px;flex-wrap:wrap;">'+kpi(regsAnio.length,'Intervenciones registradas en '+_esc(anio),C.blue)+kpi(new Set(regsAnio.map(r=>r.equipo_id+'-'+r.area_id)).size,'Equipos intervenidos',C.grn)+kpi(new Set(regsAnio.map(r=>r.tecnico).filter(Boolean)).size,'Técnicos activos',C.tx)+'</div>';
+  html+='<div style="'+box+'margin-top:10px;"><div style="font-size:12px;font-weight:700;margin-bottom:8px;">Intervenciones por mes (últimos 6)</div>';
+  m6.forEach(m=>{ html+='<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px;"><div style="width:62px;font-size:10px;color:'+C.mut+';">'+m.lab+'</div><div style="flex:1;">'+bar(Math.round(m.n/mx6*100),C.blue)+'</div><div style="width:30px;font-size:10px;text-align:right;"><b>'+m.n+'</b></div></div>'; });
+  html+='</div>';
+  const porTec={}; regsAnio.forEach(r=>{ const t=r.tecnico||'Sin técnico'; porTec[t]=(porTec[t]||0)+1; });
+  const tecs=Object.entries(porTec).sort((a,b)=>b[1]-a[1]).slice(0,8);
+  if(tecs.length){ html+='<div style="font-size:12px;font-weight:700;margin:14px 0 6px;">Intervenciones por técnico</div><table style="width:100%;border-collapse:collapse;"><tbody>'+tecs.map(t=>'<tr><td style="'+td+'">'+_esc(t[0])+'</td><td style="'+td+'text-align:right;font-weight:700;">'+t[1]+'</td></tr>').join('')+'</tbody></table>'; }
+  const ult=D.regs.slice().sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha))).slice(0,10);
+  html+='<div style="font-size:12px;font-weight:700;margin:14px 0 6px;">Últimas intervenciones registradas</div>';
+  if(!ult.length) html+='<div style="font-size:11px;color:'+C.mut+';">Aún no hay registros.</div>';
+  else html+='<table style="width:100%;border-collapse:collapse;"><thead><tr><th style="'+th+'">Fecha</th><th style="'+th+'">Equipo</th><th style="'+th+'">Frecuencia</th><th style="'+th+'">Técnico</th></tr></thead><tbody>'+ult.map(r=>'<tr><td style="'+td+'">'+fmtDate(r.fecha)+'</td><td style="'+td+'">'+_esc(r.equipo_nombre)+'</td><td style="'+td+'">'+_esc(r.frecuencia)+'</td><td style="'+td+'">'+_esc(r.tecnico||'-')+'</td></tr>').join('')+'</tbody></table>';
+  html+='</div>';
+  return html;
+}
+async function renderInforme(){
+  const el=document.getElementById('informe-content');
+  el.innerHTML='<div style="padding:20px;color:var(--td);">Generando informe...</div>';
+  try{ _informeD=await datosInforme(); el.innerHTML=informeHTML(_informeD,false); }
+  catch(e){ el.innerHTML='<div style="padding:20px;color:var(--red);">No se pudo generar el informe: '+_esc(e.message)+'</div>'; }
+}
+async function descargarInformePDF(){
+  if(!_informeD) _informeD=await datosInforme();
+  const win=window.open('','_blank');
+  if(!win){ alert('El navegador bloqueó la ventana. Permite ventanas emergentes e intenta de nuevo.'); return; }
+  win.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Informe Mantenimiento '+_esc(getConfig().year||2026)+'</title><style>body{margin:0;padding:22px;background:#fff;}@page{size:A4;margin:12mm;}table{page-break-inside:auto;}tr{page-break-inside:avoid;}</style></head><body>'+informeHTML(_informeD,true)+'</body></html>');
+  win.document.close();
+  setTimeout(()=>{ win.focus(); win.print(); },500);
 }
 
 function renderReportes(){
