@@ -1082,6 +1082,7 @@ body.demo [onclick*="openEqModal"],body.demo [onclick*="eliminarEquipo"],body.de
     <div class="login-footer">
       <p>Desarrollado por</p>
       <span>Miguel Gutiérrez</span>
+      <p style="margin-top:6px;"><a href="https://creacionproyectosia.com" target="_blank" rel="noopener" style="font-size:11px;color:#3b82f6;text-decoration:none;font-weight:600;">creacionproyectosia.com</a></p>
     </div>
   </div>
 </div>
