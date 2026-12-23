@@ -1,7 +1,8 @@
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, Response, JSONResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
-import os, json, base64
+import os, json, base64, hmac, hashlib, secrets, time, re
 
 app = FastAPI()
 
@@ -59,6 +60,7 @@ def init_db():
         quitar_lb_9()
         init_actividades()
         seed_tecnicos_actividades()
+        init_usuarios()
     except Exception as e:
         print("DB init error:", e)
 
@@ -394,6 +396,255 @@ def seed_tecnicos_actividades():
         conn.commit(); cur.close(); conn.close()
     except Exception as ex:
         print("seed_tecnicos_actividades error:", ex)
+
+
+# ── USUARIOS, ACCESOS Y PERMISOS POR CARGO ───────────────
+SECRET = (os.environ.get("SECRET_KEY") or hashlib.sha256((os.environ.get("DATABASE_URL", "") + "mtto-auth").encode()).hexdigest()).encode()
+ADMIN_PASS = os.environ.get("ADMIN_PASS", "cielo1112")
+DEMO_PASS = "demo1234"
+SECCIONES = ["dashboard", "alertas", "equipos", "calendario", "registro", "glpi", "actividades", "graficas", "reportes", "informe"]
+RANGO = {"ver": 1, "editar": 2}
+_intentos = {}
+
+def hash_pw(pw, salt=None):
+    salt = salt or secrets.token_hex(16)
+    h = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 150000).hex()
+    return salt + "$" + h
+
+def check_pw(pw, almacenado):
+    try:
+        salt, h = almacenado.split("$")
+        return hmac.compare_digest(hash_pw(pw, salt).split("$")[1], h)
+    except Exception:
+        return False
+
+def make_token(payload):
+    body = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+    return body + "." + hmac.new(SECRET, body.encode(), hashlib.sha256).hexdigest()
+
+def read_token(t):
+    try:
+        body, sig = t.split(".")
+        if not hmac.compare_digest(sig, hmac.new(SECRET, body.encode(), hashlib.sha256).hexdigest()):
+            return None
+        p = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        return p if p.get("e", 0) > time.time() else None
+    except Exception:
+        return None
+
+def info_usuario(p):
+    """Devuelve los datos vigentes del usuario del token, o None si ya no tiene acceso."""
+    rol = p.get("r")
+    if rol == "admin":
+        return {"usuario": "Admin", "rol": "admin", "permisos": {s: "editar" for s in SECCIONES}, "tecnico": None}
+    if rol == "demo":
+        return {"usuario": "Demo", "rol": "demo", "permisos": {s: "ver" for s in SECCIONES if s != "registro"}, "tecnico": None}
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("""SELECT u.id, u.usuario, u.estado, u.tecnico_id, t.nombre AS tn, t.cargo AS tc, t.activo AS ta
+                       FROM usuarios u LEFT JOIN tecnicos t ON t.id = u.tecnico_id WHERE u.id=%s""", (p.get("id"),))
+        u = cur.fetchone()
+        if not u or u["estado"] != "activo" or not u["tecnico_id"] or u["ta"] is False:
+            cur.close(); conn.close(); return None
+        perms = {}
+        cargo = str(u["tc"] or "").strip().upper()
+        if cargo:
+            cur.execute("SELECT seccion, nivel FROM permisos_cargo WHERE cargo=%s", (cargo,))
+            perms = {r["seccion"]: r["nivel"] for r in cur.fetchall() if r["seccion"] in SECCIONES and r["nivel"] in RANGO}
+        cur.close(); conn.close()
+        return {"usuario": u["usuario"], "rol": "user", "permisos": perms, "tecnico": {"id": u["tecnico_id"], "nombre": u["tn"], "cargo": u["tc"]}}
+    except Exception:
+        return None
+
+def tiene(info, secs, nivel):
+    return any(RANGO.get(info["permisos"].get(s, ""), 0) >= RANGO[nivel] for s in secs)
+
+def regla(m, p, info):
+    if info["rol"] == "admin": return True
+    if p.startswith("/api/usuarios") or p.startswith("/api/permisos") or p.startswith("/api/debug"): return False
+    if p == "/api/me": return True
+    if m == "GET":
+        if p.startswith("/api/actividades"): return tiene(info, ["actividades", "glpi", "informe"], "ver")
+        return bool(info["permisos"])
+    if p.startswith("/api/registros"): return tiene(info, ["registro"], "editar")
+    if p == "/api/equipos" and m == "POST": return tiene(info, ["equipos", "registro"], "editar")
+    if p.startswith("/api/equipos"): return tiene(info, ["equipos"], "editar")
+    if p.startswith("/api/actividades"): return tiene(info, ["actividades", "glpi"], "editar")
+    return False
+
+@app.middleware("http")
+async def auth_mw(request: Request, call_next):
+    path = request.url.path
+    if not path.startswith("/api/") or path in ("/api/login", "/api/registro-usuario"):
+        return await call_next(request)
+    h = request.headers.get("authorization", "")
+    p = read_token(h[7:]) if h.lower().startswith("bearer ") else None
+    info = await run_in_threadpool(info_usuario, p) if p else None
+    if not info:
+        return JSONResponse({"detail": "Sesión no válida"}, status_code=401)
+    if not regla(request.method, path, info):
+        return JSONResponse({"detail": "Sin permiso para esta acción"}, status_code=403)
+    request.state.info = info
+    return await call_next(request)
+
+class LoginIn(BaseModel):
+    usuario: str
+    password: str
+
+class RegistroUsuarioIn(BaseModel):
+    usuario: str
+    password: str
+
+class UsuarioUpd(BaseModel):
+    estado: str | None = None
+    tecnico_id: int | None = None
+    password: str | None = None
+
+class PermisoIn(BaseModel):
+    cargo: str
+    seccion: str
+    nivel: str
+
+def respuesta_sesion(info, token):
+    return {"token": token, "usuario": info["usuario"], "rol": info["rol"], "permisos": info["permisos"], "tecnico": info["tecnico"]}
+
+@app.post("/api/login")
+def login(d: LoginIn, request: Request):
+    u = d.usuario.strip(); k = (u.lower(), request.client.host if request.client else "")
+    ahora = time.time()
+    fallos = [t for t in _intentos.get(k, []) if ahora - t < 600]
+    if len(fallos) >= 8:
+        raise HTTPException(429, "Demasiados intentos. Espera 10 minutos e intenta de nuevo.")
+    exp = ahora + 30 * 86400
+    p = None
+    if u.lower() == "admin" and hmac.compare_digest(d.password, ADMIN_PASS):
+        p = {"r": "admin", "e": exp}
+    elif u.lower() == "demo" and hmac.compare_digest(d.password, DEMO_PASS):
+        p = {"r": "demo", "e": exp}
+    elif u.lower() not in ("admin", "demo"):
+        try:
+            conn = get_conn(); cur = conn.cursor()
+            cur.execute("SELECT * FROM usuarios WHERE usuario=%s", (u.lower(),))
+            row = cur.fetchone(); cur.close(); conn.close()
+        except Exception:
+            raise HTTPException(503, "No se pudo consultar la base de datos.")
+        if row and check_pw(d.password, row["pass_hash"]):
+            if row["estado"] == "pendiente":
+                raise HTTPException(403, "Tu cuenta está pendiente de aprobación del administrador.")
+            if row["estado"] != "activo":
+                raise HTTPException(403, "Tu cuenta está desactivada. Habla con el administrador.")
+            p = {"r": "user", "id": row["id"], "e": exp}
+    if not p:
+        fallos.append(ahora); _intentos[k] = fallos
+        raise HTTPException(401, "Usuario o contraseña incorrectos.")
+    _intentos.pop(k, None)
+    info = info_usuario(p)
+    if not info:
+        raise HTTPException(403, "Tu cuenta no tiene un técnico vinculado o está dada de baja. Habla con el administrador.")
+    if info["rol"] == "user" and not info["permisos"]:
+        raise HTTPException(403, "Tu cargo aún no tiene secciones asignadas. Habla con el administrador.")
+    return respuesta_sesion(info, make_token(p))
+
+@app.get("/api/me")
+def me(request: Request):
+    i = request.state.info
+    return {"usuario": i["usuario"], "rol": i["rol"], "permisos": i["permisos"], "tecnico": i["tecnico"]}
+
+@app.post("/api/registro-usuario")
+def registro_usuario(d: RegistroUsuarioIn):
+    u = d.usuario.strip().lower()
+    if not re.fullmatch(r"[a-z0-9._-]{3,30}", u):
+        raise HTTPException(400, "El usuario debe tener de 3 a 30 caracteres: letras, números, punto, guion o guion bajo.")
+    if u in ("admin", "demo"):
+        raise HTTPException(400, "Ese usuario no está disponible.")
+    if len(d.password) < 6 or len(d.password) > 100:
+        raise HTTPException(400, "La contraseña debe tener al menos 6 caracteres.")
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("SELECT COUNT(*) AS c FROM usuarios WHERE estado='pendiente'")
+        if cur.fetchone()["c"] >= 30:
+            cur.close(); conn.close(); raise HTTPException(429, "Hay demasiadas solicitudes pendientes. Intenta más tarde.")
+        cur.execute("SELECT 1 FROM usuarios WHERE usuario=%s", (u,))
+        if cur.fetchone():
+            cur.close(); conn.close(); raise HTTPException(409, "Ese usuario ya existe.")
+        cur.execute("INSERT INTO usuarios (usuario, pass_hash, estado, creado) VALUES (%s,%s,'pendiente',%s)",
+                    (u, hash_pw(d.password), time.strftime("%Y-%m-%d %H:%M")))
+        conn.commit(); cur.close(); conn.close()
+        return {"ok": True}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "No se pudo registrar. Intenta de nuevo.")
+
+@app.get("/api/usuarios")
+def listar_usuarios():
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("""SELECT u.id, u.usuario, u.estado, u.tecnico_id, u.creado, t.nombre AS tecnico, t.cargo AS cargo
+                   FROM usuarios u LEFT JOIN tecnicos t ON t.id = u.tecnico_id ORDER BY (u.estado='pendiente') DESC, u.id""")
+    rows = [dict(r) for r in cur.fetchall()]; cur.close(); conn.close()
+    return rows
+
+@app.post("/api/usuarios/{uid}/editar")
+def editar_usuario(uid: int, d: UsuarioUpd):
+    sets, vals = [], []
+    if d.estado is not None:
+        if d.estado not in ("pendiente", "activo", "inactivo"): raise HTTPException(400, "Estado no válido")
+        sets.append("estado=%s"); vals.append(d.estado)
+    if d.tecnico_id is not None:
+        sets.append("tecnico_id=%s"); vals.append(d.tecnico_id if d.tecnico_id > 0 else None)
+    if d.password is not None:
+        if len(d.password) < 6: raise HTTPException(400, "La contraseña debe tener al menos 6 caracteres.")
+        sets.append("pass_hash=%s"); vals.append(hash_pw(d.password))
+    if not sets: return {"ok": True}
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("UPDATE usuarios SET " + ", ".join(sets) + " WHERE id=%s", vals + [uid])
+    conn.commit(); cur.close(); conn.close()
+    return {"ok": True}
+
+@app.delete("/api/usuarios/{uid}")
+def borrar_usuario(uid: int):
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("DELETE FROM usuarios WHERE id=%s", (uid,))
+    conn.commit(); cur.close(); conn.close()
+    return {"ok": True}
+
+@app.get("/api/permisos")
+def listar_permisos():
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("SELECT DISTINCT UPPER(TRIM(cargo)) AS c FROM tecnicos WHERE TRIM(COALESCE(cargo,'')) <> '' AND COALESCE(activo, TRUE)")
+    cargos = set(r["c"] for r in cur.fetchall())
+    cur.execute("SELECT cargo, seccion, nivel FROM permisos_cargo")
+    perms = {}
+    for r in cur.fetchall():
+        perms.setdefault(r["cargo"], {})[r["seccion"]] = r["nivel"]; cargos.add(r["cargo"])
+    cur.close(); conn.close()
+    return {"secciones": SECCIONES, "cargos": sorted(cargos), "permisos": perms}
+
+@app.post("/api/permisos")
+def guardar_permiso(d: PermisoIn):
+    cargo = d.cargo.strip().upper()
+    if not cargo or d.seccion not in SECCIONES or d.nivel not in ("none", "ver", "editar"):
+        raise HTTPException(400, "Datos no válidos")
+    conn = get_conn(); cur = conn.cursor()
+    if d.nivel == "none":
+        cur.execute("DELETE FROM permisos_cargo WHERE cargo=%s AND seccion=%s", (cargo, d.seccion))
+    else:
+        cur.execute("""INSERT INTO permisos_cargo (cargo, seccion, nivel) VALUES (%s,%s,%s)
+                       ON CONFLICT (cargo, seccion) DO UPDATE SET nivel=EXCLUDED.nivel""", (cargo, d.seccion, d.nivel))
+    conn.commit(); cur.close(); conn.close()
+    return {"ok": True}
+
+def init_usuarios():
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("""CREATE TABLE IF NOT EXISTS usuarios (
+            id SERIAL PRIMARY KEY, usuario TEXT UNIQUE NOT NULL, pass_hash TEXT NOT NULL,
+            estado TEXT DEFAULT 'pendiente', tecnico_id INTEGER, creado TEXT)""")
+        cur.execute("""CREATE TABLE IF NOT EXISTS permisos_cargo (
+            cargo TEXT NOT NULL, seccion TEXT NOT NULL, nivel TEXT NOT NULL, PRIMARY KEY (cargo, seccion))""")
+        conn.commit(); cur.close(); conn.close()
+    except Exception as ex:
+        print("init_usuarios error:", ex)
 
 init_db()
 
@@ -814,7 +1065,7 @@ textarea.form-control{resize:vertical;}
 /* AREA INDICATOR */
 .area-indicator{display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--s2);border:1px solid var(--bd);border-radius:8px;font-size:12px;color:var(--t);}
 .area-dot{width:8px;height:8px;border-radius:50%;}
-body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [onclick*="eliminarActividad"],body.demo [onclick*="openEqModal"],body.demo [onclick*="eliminarEquipo"],body.demo [onclick*="eliminarRegistro"],body.demo [onclick*="editarRegistro"],body.demo [onclick*="irRegistrar"],body.demo [onclick*="goPage('registro'"]{display:none !important;}
+body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [onclick*="eliminarActividad"],body.demo [onclick*="openEqModal"],body.demo [onclick*="eliminarEquipo"],body.demo [onclick*="eliminarRegistro"],body.demo [onclick*="editarRegistro"],body.demo [onclick*="irRegistrar"],body.demo-rol [onclick*="goPage('registro'"]{display:none !important;}
 </style>
 </head>
 <body>
@@ -849,6 +1100,7 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
     <div class="nav-sep"></div>
     <div class="nav-item nav-admin" onclick="goPage('areas',this)"><span class="ico">&#127970;</span> Áreas</div>
     <div class="nav-item nav-admin" onclick="goPage('tecnicos',this)"><span class="ico">&#128100;</span> Técnicos</div>
+    <div class="nav-item nav-admin" onclick="goPage('accesos',this)"><span class="ico">&#128273;</span> Accesos</div>
     <div class="nav-item nav-admin" onclick="goPage('config',this)"><span class="ico">&#9881;</span> Config</div>
   </div>
   <div class="sb-footer" style="display:flex;align-items:center;justify-content:space-between;">
@@ -1196,6 +1448,19 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
       </div>
     </div>
 
+    <div class="page" id="page-accesos">
+      <div class="config-section">
+        <h3>&#128273; Usuarios</h3>
+        <p style="font-size:12px;color:var(--td);margin-bottom:12px;">Aprueba las solicitudes y vincula cada usuario con su técnico. El acceso depende del cargo de ese técnico.</p>
+        <div id="acc-usuarios"></div>
+      </div>
+      <div class="config-section">
+        <h3>&#128274; Permisos por cargo</h3>
+        <p style="font-size:12px;color:var(--td);margin-bottom:12px;">Para cada cargo elige qué secciones puede ver o editar. Los cargos salen de la lista de Técnicos.</p>
+        <div id="acc-permisos" style="overflow-x:auto;"></div>
+      </div>
+    </div>
+
     <!-- CONFIG -->
     <div class="page" id="page-config">
       <div class="config-section">
@@ -1269,6 +1534,16 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
       </div>
       <button class="login-btn" onclick="doLogin()">🔐 Ingresar</button>
       <div class="login-error" id="login-error"></div>
+      <div style="text-align:center;margin-top:12px;"><a href="#" onclick="mostrarRegistro(true);return false;" style="font-size:12px;color:#3b82f6;text-decoration:none;font-weight:600;">Crear cuenta</a></div>
+    </div>
+    <div class="login-card" id="reg-card" style="display:none;">
+      <div style="font-size:13px;font-weight:700;color:#e8edf8;margin-bottom:12px;">Solicitar acceso</div>
+      <div class="form-group"><label>Usuario</label><input type="text" id="reg-user" placeholder="Ej: jperez" autocomplete="off"></div>
+      <div class="form-group"><label>Contraseña</label><input type="password" id="reg-pass" placeholder="Mínimo 6 caracteres"></div>
+      <div class="form-group"><label>Repetir contraseña</label><input type="password" id="reg-pass2" placeholder="Repite la contraseña" onkeydown="if(event.key==='Enter')enviarRegistro()"></div>
+      <button class="login-btn" onclick="enviarRegistro()">Enviar solicitud</button>
+      <div class="login-error" id="reg-msg"></div>
+      <div style="text-align:center;margin-top:12px;"><a href="#" onclick="mostrarRegistro(false);return false;" style="font-size:12px;color:#3b82f6;text-decoration:none;font-weight:600;">Volver a ingresar</a></div>
     </div>
     <div style="margin-top:12px;background:#0f1218;border:1px solid #1e2535;border-radius:8px;padding:10px 16px;text-align:center;">
       <div style="font-size:10px;color:#4a5568;margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px;">Acceso Demo</div>
@@ -1596,14 +1871,15 @@ function renderAll(){
 }
 
 function goPage(id,el){
-  if(window._esDemo && ['areas','tecnicos','config','registro'].includes(id)) return;
+  if(!puedeVer(id)) return;
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('on'));
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('on'));
   const tit0=id; if(id==='glpi'){ actTipo='glpi'; actPage=1; actSemSel=null; id='actividades'; } else if(id==='actividades'){ actTipo='mtto'; actPage=1; actSemSel=null; }
   document.getElementById('page-'+id).classList.add('on');
-  const titles={dashboard:'Dashboard',alertas:'Alertas',equipos:'Equipos',calendario:'Calendario',registro:'Registrar Intervención',graficas:'Gráficas',reportes:'Reportes',informe:'Informe',actividades:'Actividades de Mantenimiento',areas:'Áreas',tecnicos:'Técnicos',config:'Configuración'};
+  const titles={accesos:'Accesos',dashboard:'Dashboard',alertas:'Alertas',equipos:'Equipos',calendario:'Calendario',registro:'Registrar Intervención',graficas:'Gráficas',reportes:'Reportes',informe:'Informe',actividades:'Actividades de Mantenimiento',areas:'Áreas',tecnicos:'Técnicos',config:'Configuración'};
   document.getElementById('page-title').textContent=(tit0==='glpi')?'GLPI - Solicitudes':(titles[id]||id);
   if(el) el.classList.add('on');
+  ajustarSoloLectura(tit0);
   if(id==='graficas') renderGraficas();
   if(id==='areas') renderAreas();
   if(id==='reportes') renderReportes();
@@ -1611,6 +1887,7 @@ function goPage(id,el){
   if(id==='actividades') renderActividades();
   if(id==='config'){ const cfg=getConfig(); document.getElementById('cfg-usuario').value=cfg.usuario||''; }
   if(id==='tecnicos'){ renderTecLista(); populateTecnicoSelect(); }
+  if(id==='accesos') renderAccesos();
 }
 
 function doSearch(q){ searchQ=q.toLowerCase(); renderEquipos(); }
@@ -2587,6 +2864,7 @@ async function populateTecnicoSelect(){
     sel.appendChild(op);
   });
   if(current) sel.value = current;
+  else if(window._ses && window._ses.tecnico) sel.value = window._ses.tecnico.nombre;
 }
 
 // ── SIDEBAR TOGGLE ───────────────────────────────────
@@ -2605,28 +2883,74 @@ function toggleSidebar(){
 }
 
 // ── LOGIN ────────────────────────────────────────────
-// ── CREDENCIALES DEMO ────────────────────────────────
-const DEMO_USER = 'Admin';
-const DEMO_PASS = 'cielo1112';
-
-function doLogin(){
-  const user = document.getElementById('login-user').value.trim();
-  const pass = document.getElementById('login-pass').value;
-  const err  = document.getElementById('login-error');
-
-  if(!user){ err.textContent='Ingresa tu usuario.'; return; }
-
-  if(!((user === DEMO_USER && pass === DEMO_PASS) || (user === 'Demo' && pass === 'demo1234'))){
-    err.textContent='Usuario o contraseña incorrectos.';
-    document.getElementById('login-pass').value='';
-    return;
-  }
-
-  window._esDemo = (user==='Demo');
-  lsSet('mtto_sesion',{u:(user==='Demo'?'Demo':'Admin')});
-  aplicarRol();
-  document.getElementById('login-overlay').classList.add('hidden');
-  err.textContent='';
+const SECCIONES_APP=['dashboard','alertas','equipos','calendario','registro','glpi','actividades','graficas','reportes','informe'];
+const SEC_LAB={dashboard:'Dashboard',alertas:'Alertas',equipos:'Equipos',calendario:'Calendario',registro:'Registrar',glpi:'GLPI',actividades:'Actividades',graficas:'Gráficas',reportes:'Reportes',informe:'Informe'};
+function nivelSec(k){ const ses=window._ses; if(!ses) return ''; if(ses.rol==='admin') return 'editar'; return (ses.permisos||{})[k]||''; }
+function puedeVer(k){
+  const ses=window._ses; if(!ses) return true;
+  if(k==='actividades'||k==='glpi'||SECCIONES_APP.indexOf(k)>=0) return !!nivelSec(k);
+  return ses.rol==='admin';
+}
+function ajustarSoloLectura(k){
+  const ses=window._ses||{};
+  const ro=(ses.rol==='demo')||(ses.rol==='user'&&SECCIONES_APP.indexOf(k)>=0&&nivelSec(k)!=='editar');
+  document.body.classList.toggle('demo',!!ro);
+  document.body.classList.toggle('demo-rol',ses.rol==='demo');
+}
+function irInicio(){
+  const ses=window._ses||{}; if(ses.rol==='admin'||!ses.rol) return;
+  const k=SECCIONES_APP.find(x=>nivelSec(x)); if(!k) return;
+  const nav=Array.from(document.querySelectorAll('.nav-item')).find(n=>(n.getAttribute('onclick')||'').indexOf("goPage('"+k+"'")===0);
+  if(nav) goPage(k,nav);
+}
+function mostrarRegistro(v){
+  document.getElementById('reg-card').style.display=v?'block':'none';
+  document.querySelector('.login-card').style.display=v?'none':'block';
+  document.getElementById('reg-msg').textContent=''; document.getElementById('login-error').textContent='';
+}
+async function enviarRegistro(){
+  const u=document.getElementById('reg-user').value.trim(), p1=document.getElementById('reg-pass').value, p2=document.getElementById('reg-pass2').value;
+  const m=document.getElementById('reg-msg'); m.style.color='';
+  if(!u||!p1){ m.textContent='Escribe usuario y contraseña.'; return; }
+  if(p1!==p2){ m.textContent='Las contraseñas no coinciden.'; return; }
+  m.textContent='Enviando...';
+  try{
+    const r=await fetch('/api/registro-usuario',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({usuario:u,password:p1})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok){ m.textContent=(typeof d.detail==='string')?d.detail:'Revisa los datos e intenta de nuevo.'; return; }
+    m.style.color='#10b981'; m.textContent='Solicitud enviada. Cuando el administrador la apruebe podrás ingresar.';
+    ['reg-user','reg-pass','reg-pass2'].forEach(i=>document.getElementById(i).value='');
+  }catch(e){ m.textContent='Sin conexión. Intenta cuando tengas internet.'; }
+}
+async function doLogin(){
+  const user=document.getElementById('login-user').value.trim();
+  const pass=document.getElementById('login-pass').value;
+  const err=document.getElementById('login-error');
+  if(!user||!pass){ err.textContent='Ingresa usuario y contraseña.'; return; }
+  err.textContent='Verificando...';
+  try{
+    const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({usuario:user,password:pass})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok){ err.textContent=(typeof d.detail==='string')?d.detail:'No se pudo iniciar sesión.'; document.getElementById('login-pass').value=''; return; }
+    lsSet('mtto_sesion',d);
+    location.reload();
+  }catch(e){ err.textContent='Sin conexión. Para iniciar sesión por primera vez en este aparato se necesita internet.'; }
+}
+let _sesExp=false;
+function sesionExpirada(){
+  if(_sesExp) return; const ses=ls('mtto_sesion'); if(!ses||!ses.token) return; _sesExp=true;
+  try{ localStorage.removeItem('mtto_sesion'); }catch(e){}
+  window._ses=null; window._esDemo=false; aplicarRol();
+  const e=document.getElementById('login-error'); if(e) e.textContent='Tu sesión expiró o fue desactivada. Ingresa de nuevo.';
+  document.getElementById('login-overlay').classList.remove('hidden');
+  setTimeout(()=>{ _sesExp=false; },1500);
+}
+async function refrescarSesion(){
+  try{
+    const r=await fetch('/api/me'); if(!r.ok) return; const d=await r.json();
+    const ses=Object.assign({},window._ses||{},{permisos:d.permisos,tecnico:d.tecnico,rol:d.rol});
+    window._ses=ses; lsSet('mtto_sesion',ses); aplicarRol();
+  }catch(e){}
 }
 
 (function(){
@@ -2636,6 +2960,11 @@ function doLogin(){
     if(window._esDemo && m!=='GET' && String(u).indexOf('/api/')===0){
       alert('Modo demo: solo lectura, no se pueden guardar cambios.');
       return Promise.resolve(new Response('{"detail":"demo"}',{status:403,headers:{'Content-Type':'application/json'}}));
+    }
+    if(String(u).indexOf('/api/')===0&&String(u).indexOf('/api/login')!==0&&String(u).indexOf('/api/registro-usuario')!==0){
+      let t=''; try{ t=(JSON.parse(localStorage.getItem('mtto_sesion')||'null')||{}).token||''; }catch(e){}
+      if(t){ o=Object.assign({},o||{}); o.headers=Object.assign({},o.headers||{},{Authorization:'Bearer '+t}); }
+      return _f(u,o).then(r=>{ if(r.status===401) sesionExpirada(); return r; });
     }
     return _f(u,o);
   };
@@ -2695,7 +3024,7 @@ function doLogin(){
       while(true){
         const q=getQ(); if(!q.length) break; const it=q[0]; let r;
         try{ r=await f0(it.u,{method:it.m,headers:{'Content-Type':'application/json'},body:it.b?JSON.stringify(it.b):undefined}); }catch(e){ break; }
-        if(r.status>=500) break;
+        if(r.status>=500||r.status===401) break;
         if(r.ok) n++; else bad++;
         const q2=getQ(); q2.shift(); setQ(q2);
       }
@@ -2741,9 +3070,15 @@ function doLogin(){
 })();
 
 function aplicarRol(){
-  document.body.classList.toggle('demo',!!window._esDemo);
-  document.querySelectorAll('.nav-admin').forEach(n=>{ n.style.display = window._esDemo ? 'none' : ''; });
-  if(window._esDemo){ const p=document.querySelector('.page.on'); if(p && ['page-areas','page-tecnicos','page-config','page-registro'].includes(p.id)) goPage('dashboard',document.querySelector('.nav-item')); }
+  const ses=window._ses||{}, admin=ses.rol==='admin';
+  { const pp=document.querySelector('.page.on'); const kk=pp?pp.id.replace('page-',''):'dashboard'; ajustarSoloLectura(kk==='actividades'&&actTipo==='glpi'?'glpi':kk); }
+  document.querySelectorAll('.nav-admin').forEach(n=>{ n.style.display = admin ? '' : 'none'; });
+  document.querySelectorAll('.nav-item').forEach(n=>{
+    const k=((n.getAttribute('onclick')||'').split("'")[1])||'';
+    if(SECCIONES_APP.indexOf(k)>=0) n.style.display=(admin||nivelSec(k))?'':'none';
+  });
+  const p=document.querySelector('.page.on');
+  if(window._ses && p){ const k=p.id.replace('page-',''); if(!puedeVer(k)) irInicio(); }
 }
 
 function checkLogin(){
@@ -2753,10 +3088,12 @@ function checkLogin(){
   document.getElementById('login-empresa').textContent = cfg.empresa||'Planta de Beneficio';
   aplicarTema(ls('mtto_tema')==='claro');
   const ses=ls('mtto_sesion');
-  if(ses && (ses.u==='Admin'||ses.u==='Demo')){
-    window._esDemo=(ses.u==='Demo');
+  if(ses && ses.token && ses.usuario){
+    window._ses=ses; window._esDemo=(ses.rol==='demo');
     aplicarRol();
     document.getElementById('login-overlay').classList.add('hidden');
+    irInicio();
+    refrescarSesion();
   }
 }
 function aplicarTema(claro){
@@ -2900,14 +3237,60 @@ function mostrarTareaFreq(){
   else { hint.style.display='none'; }
 }
 
+let _accCargos=[], _accUsers=[], _accTecs=[];
+async function renderAccesos(){
+  const eu=document.getElementById('acc-usuarios'), ep=document.getElementById('acc-permisos');
+  eu.innerHTML='<div style="padding:8px;color:var(--td);font-size:12px;">Cargando...</div>'; ep.innerHTML='';
+  try{
+    const [ru,rp,rt]=await Promise.all([fetch('/api/usuarios'),fetch('/api/permisos'),fetch('/api/tecnicos')]);
+    if(!ru.ok||!rp.ok) throw new Error('No se pudo cargar. Revisa tu conexión.');
+    const us=await ru.json(), pm=await rp.json(), tecs=await rt.json();
+    _accUsers=us; _accCargos=pm.cargos; _accTecs=tecs;
+    const th='padding:8px 10px;font-size:11px;color:var(--td);text-align:left;white-space:nowrap;', td='padding:8px 10px;font-size:12px;border-top:1px solid var(--bd);';
+    const badge=e=>{ const c=e==='activo'?['rgba(16,185,129,.15)','var(--green)']:e==='pendiente'?['rgba(245,158,11,.18)','var(--yellow)']:['var(--s3)','var(--td)']; return '<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:8px;background:'+c[0]+';color:'+c[1]+';">'+e+'</span>'; };
+    if(!us.length) eu.innerHTML='<div style="font-size:12px;color:var(--td);">Aún no hay usuarios registrados. Los que se registren desde el login aparecerán aquí.</div>';
+    else eu.innerHTML='<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:560px;"><thead><tr style="background:var(--s2);"><th style="'+th+'">Usuario</th><th style="'+th+'">Estado</th><th style="'+th+'">Técnico vinculado</th><th style="'+th+'">Acciones</th></tr></thead><tbody>'+us.map(u=>{
+      const opts='<option value="0">-- sin vincular --</option>'+tecs.map(t=>'<option value="'+t.id+'"'+(t.id===u.tecnico_id?' selected':'')+'>'+t.nombre+(t.cargo?' ('+t.cargo+')':' (sin cargo)')+(t.activo===false?' - de baja':'')+'</option>').join('');
+      const aviso=(u.estado==='activo'&&(!u.tecnico_id||!u.cargo))?'<div style="font-size:10px;color:var(--red);margin-top:3px;">No podrá entrar: falta técnico o cargo.</div>':'';
+      return '<tr><td style="'+td+'font-weight:600;color:var(--tb);">'+u.usuario+'</td><td style="'+td+'">'+badge(u.estado)+'</td><td style="'+td+'"><select class="filt" style="max-width:230px;" onchange="vincularUsuario('+u.id+',this.value)">'+opts+'</select>'+aviso+'</td><td style="'+td+'white-space:nowrap;">'
+        +(u.estado!=='activo'?'<button class="btn-primary" style="font-size:11px;padding:4px 10px;" onclick="estadoUsuario('+u.id+',&#39;activo&#39;)">'+(u.estado==='pendiente'?'Aprobar':'Activar')+'</button> ':'<button class="btn-secondary" style="font-size:11px;padding:4px 10px;" onclick="estadoUsuario('+u.id+',&#39;inactivo&#39;)">Desactivar</button> ')
+        +'<button class="btn-icon" onclick="claveUsuario('+u.id+')" title="Cambiar contraseña">&#128273;</button> <button class="btn-icon del" onclick="borrarUsuario('+u.id+')" title="Eliminar usuario">&#128465;</button></td></tr>';
+    }).join('')+'</tbody></table></div>';
+    if(!pm.cargos.length) ep.innerHTML='<div style="font-size:12px;color:var(--td);">Aún no hay cargos. Ponle un cargo a los técnicos (por ejemplo Supervisor o Técnico) y vuelve aquí.</div>';
+    else ep.innerHTML='<table style="width:100%;border-collapse:collapse;min-width:760px;"><thead><tr style="background:var(--s2);"><th style="'+th+'">Cargo</th>'+pm.secciones.map(k=>'<th style="'+th+'">'+SEC_LAB[k]+'</th>').join('')+'</tr></thead><tbody>'+pm.cargos.map((c,i)=>'<tr><td style="'+td+'font-weight:700;color:var(--tb);">'+c+'</td>'+pm.secciones.map(k=>{
+      const v=(pm.permisos[c]||{})[k]||'none';
+      return '<td style="'+td+'"><select class="filt" style="font-size:11px;padding:3px 4px;" onchange="setPermiso('+i+',&#39;'+k+'&#39;,this.value)"><option value="none"'+(v==='none'?' selected':'')+'>Sin acceso</option><option value="ver"'+(v==='ver'?' selected':'')+'>Ver</option><option value="editar"'+(v==='editar'?' selected':'')+'>Editar</option></select></td>';
+    }).join('')+'</tr>').join('')+'</tbody></table>';
+  }catch(e){ eu.innerHTML='<div style="color:var(--red);font-size:12px;">'+e.message+'</div>'; }
+}
+async function _accPost(url,body){
+  try{ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); if(!r.ok){ const d=await r.json().catch(()=>({})); throw new Error(typeof d.detail==='string'?d.detail:'No se pudo guardar'); } return true; }
+  catch(e){ alert('Error: '+e.message); return false; }
+}
+async function vincularUsuario(id,v){ if(await _accPost('/api/usuarios/'+id+'/editar',{tecnico_id:parseInt(v)||0})) renderAccesos(); }
+async function estadoUsuario(id,e){ if(await _accPost('/api/usuarios/'+id+'/editar',{estado:e})) renderAccesos(); }
+async function claveUsuario(id){
+  const u=_accUsers.find(x=>x.id===id); const p=prompt('Nueva contraseña para '+(u?u.usuario:'')+' (mínimo 6 caracteres):'); if(p===null) return;
+  if(p.length<6){ alert('La contraseña debe tener al menos 6 caracteres.'); return; }
+  if(await _accPost('/api/usuarios/'+id+'/editar',{password:p})) alert('Contraseña actualizada.');
+}
+async function borrarUsuario(id){
+  const u=_accUsers.find(x=>x.id===id); if(!confirm('¿Eliminar el usuario '+(u?u.usuario:'')+'? Esta acción no se puede deshacer.')) return;
+  try{ await fetch('/api/usuarios/'+id,{method:'DELETE'}); }catch(e){ alert('Error: '+e.message); }
+  renderAccesos();
+}
+async function setPermiso(i,sec,nivel){ await _accPost('/api/permisos',{cargo:_accCargos[i],seccion:sec,nivel:nivel}); }
+
 function cerrarSesion(){
   if(!confirm('¿Cerrar sesión?')) return;
   document.getElementById('login-user').value='';
   document.getElementById('login-pass').value='';
   document.getElementById('login-error').textContent='';
   try{ localStorage.removeItem('mtto_sesion'); }catch(e){}
-  window._esDemo=false; aplicarRol();
+  window._ses=null; window._esDemo=false; aplicarRol();
+  try{ caches.delete('mtto-v1'); }catch(e){}
   document.getElementById('login-overlay').classList.remove('hidden');
+  location.reload();
 }
 
 </script>
