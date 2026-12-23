@@ -460,7 +460,7 @@ body.light .login-overlay{--bg:#0a0c10;}
 .sidebar.collapsed .nav-item span:not(.ico){display:none;}
 .sidebar.collapsed .nav-badge{display:none;}
 .sidebar.collapsed .nav-sep{margin:4px 6px;}
-.sidebar.collapsed .sb-footer{display:none;}
+.sidebar.collapsed .sb-footer{display:none!important;}
 .sidebar.collapsed .nav-item{padding:10px;justify-content:center;}
 .sidebar.collapsed .ico{width:auto;}
 .sidebar.collapsed{overflow:hidden;}
@@ -722,6 +722,28 @@ textarea.form-control{resize:vertical;}
 .login-footer{margin-top:24px;text-align:center;}
 .login-footer p{font-size:10px;color:#252d40;margin:0;}
 .login-footer span{font-size:11px;color:#4a5568;font-weight:600;}
+@media(max-width:768px){
+  .main{min-width:0;}
+  .content{padding:12px;}
+  .topbar{padding:0 8px;gap:6px;}
+  .topbar h2{font-size:14px;}
+  .area-indicator{max-width:130px;padding:4px 8px;}
+  .area-indicator span{font-size:11px;line-height:1.2;}
+  .stat-grid{grid-template-columns:repeat(2,1fr);gap:10px;}
+  .stat-card{padding:12px;}
+  .stat-val{font-size:24px;}
+  .chart-grid,.chart-grid-3,.form-row,.form-row-3{grid-template-columns:1fr;}
+  .config-section{padding:14px;}
+  .tec-add{flex-wrap:wrap;}
+  .tec-add input{flex:1 1 100%!important;}
+  .tec-add button{flex:1 1 100%;}
+  .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;}
+  .table-wrap table{min-width:640px;}
+  .filter-bar .filt,.filter-bar select{max-width:100%;}
+  .modal{width:96vw;max-width:96vw;max-height:92vh;}
+  .modal-body{padding:14px;}
+  .pagination{flex-wrap:wrap;gap:8px;}
+}
 @media print{
   .sidebar,.topbar,.filter-bar,.btn-primary,.btn-secondary,.btn-danger,.notif-btn,.search-box{display:none!important;}
   .app{display:block;}
@@ -1123,7 +1145,7 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
       <div class="config-section">
         <h3>&#128100; Agregar Técnico</h3>
         <p style="font-size:12px;color:var(--td);margin-bottom:12px;">Gestiona el personal que realiza las intervenciones.</p>
-        <div style="display:flex;gap:8px;margin-bottom:14px;">
+        <div class="tec-add" style="display:flex;gap:8px;margin-bottom:14px;">
           <input type="text" class="form-control" id="tec-nombre" placeholder="Nombre completo" style="flex:2;">
           <input type="text" class="form-control" id="tec-cargo" placeholder="Cargo (ej: Técnico, Supervisor...)" style="flex:1;">
           <button class="btn-primary" onclick="agregarTecnico()" style="white-space:nowrap;">+ Agregar</button>
@@ -2506,6 +2528,7 @@ async function populateTecnicoSelect(){
 }
 
 // ── SIDEBAR TOGGLE ───────────────────────────────────
+if(window.innerWidth<768) window.addEventListener('load',()=>{ try{ toggleSidebar(); }catch(e){} });
 function toggleSidebar(){
   const sb = document.querySelector('.sidebar');
   const btn = document.getElementById('sb-toggle-btn');
