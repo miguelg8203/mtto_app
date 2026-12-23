@@ -530,7 +530,7 @@ def login(d: LoginIn, request: Request):
             raise HTTPException(503, "No se pudo consultar la base de datos.")
         if row and check_pw(d.password, row["pass_hash"]):
             if row["estado"] == "pendiente":
-                raise HTTPException(403, "Tu cuenta está pendiente de aprobación del administrador.")
+                raise HTTPException(403, "Acceso creado, falta la activación por el administrador.")
             if row["estado"] != "activo":
                 raise HTTPException(403, "Tu cuenta está desactivada. Habla con el administrador.")
             p = {"r": "user", "id": row["id"], "e": exp}
@@ -2918,7 +2918,7 @@ async function enviarRegistro(){
     const r=await fetch('/api/registro-usuario',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({usuario:u,password:p1})});
     const d=await r.json().catch(()=>({}));
     if(!r.ok){ m.textContent=(typeof d.detail==='string')?d.detail:'Revisa los datos e intenta de nuevo.'; return; }
-    m.style.color='#10b981'; m.textContent='Solicitud enviada. Cuando el administrador la apruebe podrás ingresar.';
+    m.style.color='#10b981'; m.textContent='Acceso creado. Falta la activación por el administrador.';
     ['reg-user','reg-pass','reg-pass2'].forEach(i=>document.getElementById(i).value='');
   }catch(e){ m.textContent='Sin conexión. Intenta cuando tengas internet.'; }
 }
