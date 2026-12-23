@@ -1459,6 +1459,14 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
 
     <div class="page" id="page-accesos">
       <div class="config-section">
+        <h3>&#128065; Simulador de vista</h3>
+        <p style="font-size:12px;color:var(--td);margin-bottom:12px;">Mira la app tal como la ve un cargo (o el usuario Demo). Es solo para ver: en la simulación no se guardan cambios.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <select class="filt" id="sim-sel" style="max-width:260px;"></select>
+          <button class="btn-primary" onclick="simularVista()">Ver como</button>
+        </div>
+      </div>
+      <div class="config-section">
         <h3>&#128273; Usuarios</h3>
         <p style="font-size:12px;color:var(--td);margin-bottom:12px;">Aprueba las solicitudes y vincula cada usuario con su técnico. El acceso depende del cargo de ese técnico.</p>
         <div id="acc-online" style="margin-bottom:14px;"></div>
@@ -2945,6 +2953,7 @@ function sesionExpirada(){
   setTimeout(()=>{ _sesExp=false; },1500);
 }
 async function refrescarSesion(){
+  if(window._sim) return;
   try{
     const r=await fetch('/api/me'); if(!r.ok) return; const d=await r.json();
     const ses=Object.assign({},window._ses||{},{permisos:d.permisos,tecnico:d.tecnico,rol:d.rol});
@@ -2957,7 +2966,7 @@ async function refrescarSesion(){
   window.fetch=function(u,o){
     const m=((o&&o.method)||'GET').toUpperCase();
     if(window._esDemo && m!=='GET' && String(u).indexOf('/api/')===0){
-      alert('Modo demo: solo lectura, no se pueden guardar cambios.');
+      alert(window._sim?'Simulación de vista: no se guardan cambios.':'Modo demo: solo lectura, no se pueden guardar cambios.');
       return Promise.resolve(new Response('{"detail":"demo"}',{status:403,headers:{'Content-Type':'application/json'}}));
     }
     if(String(u).indexOf('/api/')===0&&String(u).indexOf('/api/login')!==0&&String(u).indexOf('/api/registro-usuario')!==0){
@@ -3237,6 +3246,27 @@ function mostrarTareaFreq(){
 }
 
 let _accCargos=[], _accUsers=[], _accTecs=[];
+let _accPerm={};
+function simularVista(){
+  const v=document.getElementById('sim-sel').value; if(v===''||v==null) return;
+  const real=window._real||window._ses; if(!real||real.rol!=='admin') return;
+  let ses, nom;
+  if(v==='demo'){ const pr={}; SECCIONES_APP.forEach(k=>{ if(k!=='registro') pr[k]='ver'; }); ses=Object.assign({},real,{rol:'demo',permisos:pr}); nom='Usuario Demo'; }
+  else { const c=_accCargos[parseInt(v)]; const pr=Object.assign({},_accPerm[c]||{}); if(!SECCIONES_APP.some(k=>pr[k])){ alert('El cargo '+c+' no tiene ninguna sección asignada.'); return; } ses=Object.assign({},real,{rol:'user',permisos:pr}); nom='Cargo '+c; }
+  window._real=real; window._ses=ses; window._sim=true; window._esDemo=true;
+  let b=document.getElementById('sim-bar');
+  if(!b){ b=document.createElement('div'); b.id='sim-bar'; b.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#7c3aed;color:#fff;padding:10px 14px;display:flex;gap:12px;align-items:center;justify-content:center;font-size:13px;font-weight:600;flex-wrap:wrap;'; document.body.appendChild(b); }
+  b.innerHTML='&#128065; Simulando: '+_esc(nom)+' <button onclick="salirSimulacion()" style="background:#fff;color:#7c3aed;border:0;border-radius:8px;padding:5px 12px;font-weight:700;cursor:pointer;">Salir de la simulación</button>';
+  aplicarRol(); irInicio();
+}
+function salirSimulacion(){
+  if(window._real){ window._ses=window._real; window._real=null; }
+  window._sim=false; window._esDemo=false;
+  const b=document.getElementById('sim-bar'); if(b) b.remove();
+  aplicarRol();
+  const nav=Array.from(document.querySelectorAll('.nav-item')).find(n=>(n.getAttribute('onclick')||'').indexOf("goPage('accesos'")===0);
+  goPage('accesos',nav||null);
+}
 async function renderOnline(){
   const e=document.getElementById('acc-online'); if(!e) return;
   try{
@@ -3256,7 +3286,8 @@ async function renderAccesos(){
     const [ru,rp,rt]=await Promise.all([fetch('/api/usuarios'),fetch('/api/permisos'),fetch('/api/tecnicos')]);
     if(!ru.ok||!rp.ok) throw new Error('No se pudo cargar. Revisa tu conexión.');
     const us=await ru.json(), pm=await rp.json(), tecs=await rt.json();
-    _accUsers=us; _accCargos=pm.cargos; _accTecs=tecs;
+    _accUsers=us; _accCargos=pm.cargos; _accTecs=tecs; _accPerm=pm.permisos;
+    document.getElementById('sim-sel').innerHTML=pm.cargos.map((c,i)=>'<option value="'+i+'">Cargo: '+_esc(c)+'</option>').join('')+'<option value="demo">Usuario Demo (solo lectura)</option>';
     const th='padding:8px 10px;font-size:11px;color:var(--td);text-align:left;white-space:nowrap;', td='padding:8px 10px;font-size:12px;border-top:1px solid var(--bd);';
     const badge=e=>{ const c=e==='activo'?['rgba(16,185,129,.15)','var(--green)']:e==='pendiente'?['rgba(245,158,11,.18)','var(--yellow)']:['var(--s3)','var(--td)']; return '<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:8px;background:'+c[0]+';color:'+c[1]+';">'+e+'</span>'; };
     if(!us.length) eu.innerHTML='<div style="font-size:12px;color:var(--td);">Aún no hay usuarios registrados. Los que se registren desde el login aparecerán aquí.</div>';
