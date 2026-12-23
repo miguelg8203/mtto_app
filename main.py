@@ -463,6 +463,12 @@ body.light .login-overlay{--bg:#0a0c10;}
 .sidebar.collapsed .sb-footer{display:none;}
 .sidebar.collapsed .nav-item{padding:10px;justify-content:center;}
 .sidebar.collapsed .ico{width:auto;}
+.sidebar.collapsed{overflow:hidden;}
+.sidebar.collapsed .sb-logo{padding:12px 4px;justify-content:center;}
+.sidebar.collapsed .sb-logo>div{display:none;}
+.sidebar.collapsed .sb-toggle{margin-left:0;}
+.sidebar.collapsed .nav-item{font-size:0;gap:0;border-left-width:3px;}
+.sidebar.collapsed .nav-item .ico{font-size:18px;}
 .sb-toggle{background:transparent;border:none;color:var(--td);cursor:pointer;font-size:13px;padding:4px 8px;border-radius:4px;transition:all .15s;margin-left:auto;}
 .sb-toggle:hover{background:var(--s2);color:var(--tb);}
 
@@ -2487,6 +2493,11 @@ function toggleSidebar(){
   sb.classList.toggle('collapsed');
   btn.textContent = sb.classList.contains('collapsed') ? '❯' : '❮';
   btn.title = sb.classList.contains('collapsed') ? 'Expandir menú' : 'Colapsar menú';
+  const col = sb.classList.contains('collapsed');
+  document.querySelectorAll('.sidebar .nav-item').forEach(n=>{
+    if(col) n.title = Array.from(n.childNodes).filter(x=>x.nodeType===3).map(x=>x.textContent).join('').trim();
+    else n.removeAttribute('title');
+  });
 }
 
 // ── LOGIN ────────────────────────────────────────────
