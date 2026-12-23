@@ -1038,6 +1038,8 @@ body.demo [onclick*="openActModal"],body.demo [onclick*="eliminarActividad"],bod
     <div class="page" id="page-actividades">
       <div id="act-kpis" style="display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:14px;"></div>
       <div class="filter-bar">
+        <button class="filt on" id="act-v-lista" onclick="setActVista('lista')">&#128203; Lista</button>
+        <button class="filt" id="act-v-mes" onclick="setActVista('mes')">&#128197; Mes a mes</button>
         <select class="filt" id="act-area" onchange="actPage=1;renderActTabla()"><option value="">Todas las áreas</option></select>
         <select class="filt" id="act-estado" onchange="actPage=1;renderActTabla()">
           <option value="">Todo estado</option><option value="ATRASADA">Atrasada</option><option value="PENDIENTE">Pendiente</option><option value="EJECUTADA">Ejecutada</option>
@@ -1047,6 +1049,11 @@ body.demo [onclick*="openActModal"],body.demo [onclick*="eliminarActividad"],bod
         <select class="filt" id="act-mes" onchange="actPage=1;renderActTabla()"><option value="">Todos los meses</option></select>
         <button class="btn-primary" style="margin-left:auto;font-size:12px;padding:5px 14px;" onclick="openActModal()">+ Nueva actividad</button>
         <div class="search-box" style="width:200px;"><span>&#128269;</span><input type="text" id="act-q" placeholder="Buscar equipo o actividad..." oninput="actPage=1;renderActTabla()"></div>
+      </div>
+      <div id="act-mes-box" style="display:none;margin-bottom:14px;">
+        <div class="cal-nav" style="margin-bottom:10px;"><button onclick="actMesNav(-1)">&#8592; Anterior</button><h3 id="act-mes-title">Mes</h3><button onclick="actMesNav(1)">Siguiente &#8594;</button></div>
+        <div id="act-semanas" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;"></div>
+        <div style="font-size:10px;color:var(--td);margin-top:6px;">Cuenta las actividades programadas y los vencimientos del plan de cada semana (lunes a domingo). Toca una semana para ver solo sus actividades.</div>
       </div>
       <div class="table-wrap">
         <table>
@@ -1902,7 +1909,8 @@ async function renderGraficas(){
   document.getElementById('chart-tabla-areas').innerHTML=`<table style="width:100%;border-collapse:collapse;"><thead><tr style="background:var(--s2);"><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:left;">Área</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;">Equipos</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;color:var(--red);">Venc.</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;color:var(--yellow);">Próx.</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;color:var(--green);">OK</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;">Cumplim.</th></tr></thead><tbody>${aStats.map(s=>{ const tot=s.v+s.p+s.ok; const pct=tot>0?Math.round(s.ok/tot*100):0; const col=pct>=80?'var(--green)':pct>=50?'var(--yellow)':'var(--red)'; return `<tr><td style="padding:8px 12px;border-top:1px solid var(--bd);font-size:12px;">${s.a.icono} <b style="color:var(--tb);">${s.a.nombre}</b></td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;">${getEquipos(s.a.id).length}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;color:var(--red);">${s.v}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;color:var(--yellow);">${s.p}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;color:var(--green);">${s.ok}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;"><span style="font-size:12px;font-weight:700;color:${col};">${pct}%</span></td></tr>`; }).join('')}</tbody></table>`;
 }
 
-let _actCache=[], _actView=[], actPage=1; const ACT_PER=25;
+let _actCache=[], _actView=[], actPage=1, actVista='lista', actSemSel=null; const ACT_PER=25;
+let actMesSel=(function(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); })();
 async function fetchActs(){
   try{ const r=await fetch('/api/actividades'); const d=await r.json(); _actCache=Array.isArray(d)?d:[]; }
   catch(e){ _actCache=[]; }
@@ -1922,13 +1930,25 @@ async function planVencidas(){
   for(const a of areas){ if(!_equiposCache[a.id]) await fetchEquipos(a.id); }
   areas.forEach(a=>getEquipos(a.id).forEach(e=>{
     calcIntervenciones(e.intervenciones).forEach(iv=>{
-      if(iv.estado!=='VENCIDO') return;
+      if(iv.estado==='SIN'||!iv.proxima_fecha) return;
       const c=String(e.categoria||'').toUpperCase();
       out.push({id:'P-'+a.id+'-'+e.id+'-'+iv.frecuencia,origen:'PLAN',fecha:iv.proxima_fecha,equipo:e.descripcion,actividad:'Plan preventivo '+iv.frecuencia+(iv.tarea?': '+iv.tarea:''),criticidad:c==='ALTO'?'ALTA':c==='MEDIO'?'MEDIA':'BAJA',rime:'',area:mapA[a.id]||String(a.nombre).toUpperCase(),clasificacion:'PLAN PREVENTIVO',especialidad:'',responsable:'',supervisor:'',fecha_ejec:'',observaciones:'',area_id:a.id,eq_id:e.id});
     });
   }));
   return out;
 }
+function setActVista(v){
+  actVista=v; actPage=1; actSemSel=null;
+  document.getElementById('act-v-lista').classList.toggle('on',v==='lista');
+  document.getElementById('act-v-mes').classList.toggle('on',v==='mes');
+  document.getElementById('act-mes').style.display=v==='mes'?'none':'';
+  renderActTabla();
+}
+function actMesNav(d){
+  const y=parseInt(actMesSel.slice(0,4)), m=parseInt(actMesSel.slice(5,7))-1+d, dt=new Date(y,m,1);
+  actMesSel=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0'); actSemSel=null; actPage=1; renderActTabla();
+}
+function actSelSem(k){ actSemSel=(actSemSel===k)?null:k; actPage=1; renderActTabla(); }
 function actDiasAtraso(a){ return Math.round((TODAY-new Date(a.fecha+'T00:00:00'))/864e5); }
 async function renderActividades(){
   await fetchActs();
@@ -1945,15 +1965,49 @@ async function renderActividades(){
 }
 function renderActTabla(){
   const fa=document.getElementById('act-area').value, fe=document.getElementById('act-estado').value, fc=document.getElementById('act-clas').value, fr=document.getElementById('act-resp').value, fm=document.getElementById('act-mes').value, q=document.getElementById('act-q').value.toLowerCase();
-  const rows=_actView.filter(a=>{
+  let rows=_actView.filter(a=>{
     if(fa&&a.area!==fa) return false;
     if(fc&&a.clasificacion!==fc) return false;
     if(fr&&a.responsable!==fr) return false;
-    if(fm&&String(a.fecha||'').slice(0,7)!==fm) return false;
+    if(actVista==='lista'&&fm&&String(a.fecha||'').slice(0,7)!==fm) return false;
     if(fe&&actEstado(a)!==fe) return false;
+    if(actVista==='lista'&&a.origen==='PLAN'&&actEstado(a)!=='ATRASADA') return false;
     if(q&&!(String(a.equipo).toLowerCase().includes(q)||String(a.actividad).toLowerCase().includes(q))) return false;
     return true;
   });
+  document.getElementById('act-mes-box').style.display=actVista==='mes'?'block':'none';
+  if(actVista==='mes'){
+    const ym=actMesSel, y=parseInt(ym.slice(0,4)), m=parseInt(ym.slice(5,7))-1;
+    document.getElementById('act-mes-title').textContent=new Date(y,m,1).toLocaleDateString('es-CO',{month:'long',year:'numeric'});
+    const delMes=rows.filter(a=>String(a.fecha||'').slice(0,7)===ym);
+    const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+    const ini=new Date(y,m,1), fin=new Date(y,m+1,0);
+    let cur=new Date(ini); while(cur.getDay()!==1) cur.setDate(cur.getDate()-1);
+    const sems=[]; let n=1;
+    while(cur<=fin){
+      const a0=new Date(cur), b0=new Date(cur); b0.setDate(b0.getDate()+6);
+      const d1=a0<ini?ini:a0, d2=b0>fin?fin:b0;
+      const li=delMes.filter(a=>a.fecha>=iso(d1)&&a.fecha<=iso(d2));
+      sems.push({n:n++,k:iso(d1),d1,d2,li});
+      cur.setDate(cur.getDate()+7);
+    }
+    const mxs=Math.max(1,...sems.map(w=>w.li.length));
+    document.getElementById('act-semanas').innerHTML=sems.map(w=>{
+      let e=0,p=0,t=0; w.li.forEach(a=>{ const st=actEstado(a); if(st==='EJECUTADA')e++; else if(st==='ATRASADA')t++; else p++; });
+      const por={}; w.li.forEach(a=>{ por[a.area]=(por[a.area]||0)+1; });
+      const top=Object.entries(por).sort((x,y)=>y[1]-x[1]).slice(0,3).map(x=>x[0].substring(0,9)+' '+x[1]).join(' · ');
+      const sel=actSemSel===w.k;
+      return '<div onclick="actSelSem(&#39;'+w.k+'&#39;)" style="cursor:pointer;background:var(--s1);border:1px solid '+(sel?'var(--blue)':'var(--bd)')+';border-top:3px solid '+(sel?'var(--blue)':'var(--bd2)')+';border-radius:10px;padding:12px;">'
+        +'<div style="font-size:11px;font-weight:700;color:var(--blue);">Semana '+w.n+'</div>'
+        +'<div style="font-size:10px;color:var(--td);margin-bottom:4px;">'+w.d1.getDate()+' - '+w.d2.getDate()+' '+w.d2.toLocaleDateString('es-CO',{month:'short'})+'</div>'
+        +'<div style="font-size:26px;font-weight:800;color:var(--tb);">'+w.li.length+' <span style="font-size:10px;font-weight:400;color:var(--td);">actividades</span></div>'
+        +'<div style="height:6px;background:var(--s3);border-radius:3px;margin:6px 0;overflow:hidden;"><div style="width:'+Math.round(w.li.length/mxs*100)+'%;height:100%;background:var(--blue);"></div></div>'
+        +'<div style="font-size:10px;color:var(--td);">✅ '+e+' · ⚠ '+p+' · 🔴 '+t+'</div>'
+        +'<div style="font-size:10px;color:var(--td);margin-top:3px;min-height:12px;">'+_esc(top)+'</div></div>';
+    }).join('');
+    rows=delMes;
+    if(actSemSel){ const w=sems.find(x=>x.k===actSemSel); if(w) rows=w.li; else actSemSel=null; }
+  }
   const rk={ATRASADA:0,PENDIENTE:1,EJECUTADA:2};
   rows.sort((x,y)=>{ const sx=actEstado(x), sy=actEstado(y); if(rk[sx]!==rk[sy]) return rk[sx]-rk[sy]; if(sx==='EJECUTADA') return String(y.fecha_ejec).localeCompare(String(x.fecha_ejec)); return String(x.fecha).localeCompare(String(y.fecha)); });
   let ej=0,pe=0,at=0; rows.forEach(a=>{ const s=actEstado(a); if(s==='EJECUTADA')ej++; else if(s==='ATRASADA')at++; else pe++; });
