@@ -2292,6 +2292,19 @@ function informeHTML(D,light){
     const mk=Object.keys(pm).sort();
     html+='<div style="font-size:12px;font-weight:700;margin:14px 0 6px;">Cumplimiento por mes</div><div style="'+box+'">'+mk.map(k=>{ const c=cnt(pm[k]); return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px;"><div style="width:70px;font-size:10px;color:'+C.mut+';">'+new Date(k+'-01T00:00:00').toLocaleDateString('es-CO',{month:'short',year:'2-digit'})+'</div><div style="flex:1;">'+bar(c.pct,colPct(c.pct))+'</div><div style="width:110px;font-size:10px;text-align:right;"><b>'+c.e+'/'+c.n+'</b> <span style="color:'+C.mut+';">('+c.pct+'%)</span></div></div>'; }).join('')+'</div>';
   }
+  if(glpi.length){
+    html+=h2(6,'Solicitudes GLPI');
+    const cg=l=>{ let e=0,at=0,pe=0; l.forEach(x=>{ const s=actEstado(x); if(s==='EJECUTADA')e++; else if(s==='ATRASADA')at++; else pe++; }); return {e,at,pe,n:l.length,pct:l.length?Math.round(e/l.length*100):0}; };
+    const tg=cg(glpi);
+    html+='<div style="display:flex;gap:10px;flex-wrap:wrap;">'+kpi(tg.n,'Solicitudes',C.blue)+kpi(tg.e,'Atendidas',C.grn)+kpi(tg.pct+'%','Atención',colPct(tg.pct))+kpi(tg.at,'Atrasadas',C.red)+kpi(tg.pe,'Pendientes',C.yel)+'</div>';
+    html+='<div style="font-size:10px;color:'+C.mut+';margin-top:6px;">Atención = solicitudes GLPI con fecha de ejecución sobre el total de solicitudes.</div>';
+    const grupoG=(key,titulo,col)=>{
+      const m={}; glpi.forEach(x=>{ const k=x[key]||'Sin asignar'; (m[k]=m[k]||[]).push(x); });
+      const filas=Object.entries(m).map(([k,l])=>[k,cg(l)]).sort((a,b)=>b[1].n-a[1].n);
+      return '<div style="font-size:12px;font-weight:700;margin:14px 0 6px;">'+titulo+'</div><table style="width:100%;border-collapse:collapse;"><thead><tr><th style="'+th+'">'+col+'</th><th style="'+th+'">Solicitudes</th><th style="'+th+'">Atendidas</th><th style="'+th+'">Atrasadas</th><th style="'+th+'width:25%;">Atención</th></tr></thead><tbody>'+filas.map(([k,c])=>'<tr><td style="'+td+'">'+_esc(k)+'</td><td style="'+td+'">'+c.n+'</td><td style="'+td+'color:'+C.grn+';font-weight:700;">'+c.e+'</td><td style="'+td+'color:'+C.red+';font-weight:700;">'+c.at+'</td><td style="'+td+'"><div style="display:flex;align-items:center;gap:6px;"><div style="flex:1;">'+bar(c.pct,colPct(c.pct))+'</div><b style="font-size:10px;">'+c.pct+'%</b></div></td></tr>').join('')+'</tbody></table>';
+    };
+    html+=grupoG('area','Solicitudes por área','Área')+grupoG('especialidad','Solicitudes por especialidad','Especialidad');
+  }
   html+='</div>';
   return html;
 }
