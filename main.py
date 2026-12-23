@@ -28,6 +28,7 @@ def init_db():
                 cargo TEXT NOT NULL
             )
         """)
+        cur.execute("ALTER TABLE tecnicos ADD COLUMN IF NOT EXISTS activo BOOLEAN DEFAULT TRUE")
         cur.execute("""
             CREATE TABLE IF NOT EXISTS registros (
                 id BIGINT PRIMARY KEY,
@@ -57,12 +58,18 @@ def init_db():
         migrar_lb_excel()
         quitar_lb_9()
         init_actividades()
+        seed_tecnicos_actividades()
     except Exception as e:
         print("DB init error:", e)
 
 class TecnicoIn(BaseModel):
     nombre: str
-    cargo: str
+    cargo: str = ""
+
+class TecnicoUpd(BaseModel):
+    nombre: str | None = None
+    cargo: str | None = None
+    activo: bool | None = None
 
 @app.get("/api/tecnicos")
 def get_tecnicos():
@@ -85,6 +92,21 @@ def create_tecnico(data: TecnicoIn):
     except Exception as e:
         print("ERROR crear tecnico:", str(e))
         raise HTTPException(500, detail=str(e))
+
+@app.post("/api/tecnicos/{tec_id}/editar")
+def editar_tecnico(tec_id: int, d: TecnicoUpd):
+    try:
+        sets, vals = [], []
+        if d.nombre is not None: sets.append("nombre=%s"); vals.append(d.nombre.strip())
+        if d.cargo is not None: sets.append("cargo=%s"); vals.append(d.cargo.strip())
+        if d.activo is not None: sets.append("activo=%s"); vals.append(d.activo)
+        if not sets: return {"ok": True}
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("UPDATE tecnicos SET " + ", ".join(sets) + " WHERE id=%s RETURNING *", vals + [tec_id])
+        row = cur.fetchone(); conn.commit(); cur.close(); conn.close()
+        return dict(row) if row else {"ok": False}
+    except Exception as e:
+        raise HTTPException(500, str(e))
 
 @app.delete("/api/tecnicos/{tec_id}")
 def delete_tecnico(tec_id: int):
@@ -352,6 +374,26 @@ def init_actividades():
         cur.close(); conn.close()
     except Exception as ex:
         print("init_actividades error:", ex)
+
+TECNICOS_ACT_SEED = ["ERIK FLOREZ", "SERGIO TORRA", "EDGAR FLORES", "JOHN SOLANO", "ALBERTO GIRALDO", "MIGUEL GUTIERREZ", "CARLOS FLOREZ", "ANGEL VEGA", "JAIRO LOPEZ", "CAMILO NIEVES", "YEISON", "BRAYAN", "JHONNYS MENA", "LEONEL", "JOHAN PEREZ", "EDINSON", "FERNEY NIÑO"]
+
+def seed_tecnicos_actividades():
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("CREATE TABLE IF NOT EXISTS tecnicos (id SERIAL PRIMARY KEY, nombre TEXT NOT NULL, cargo TEXT NOT NULL)")
+        cur.execute("ALTER TABLE tecnicos ADD COLUMN IF NOT EXISTS activo BOOLEAN DEFAULT TRUE")
+        cur.execute("CREATE TABLE IF NOT EXISTS migraciones (nombre TEXT PRIMARY KEY)")
+        cur.execute("SELECT 1 FROM migraciones WHERE nombre=%s", ("tecnicos_actividades_2026_12_23",))
+        if not cur.fetchone():
+            cur.execute("SELECT nombre FROM tecnicos")
+            ya = set(str(r["nombre"]).strip().upper() for r in cur.fetchall())
+            for n in TECNICOS_ACT_SEED:
+                if n.upper() not in ya:
+                    cur.execute("INSERT INTO tecnicos (nombre, cargo, activo) VALUES (%s, %s, TRUE)", (n, ""))
+            cur.execute("INSERT INTO migraciones (nombre) VALUES (%s)", ("tecnicos_actividades_2026_12_23",))
+        conn.commit(); cur.close(); conn.close()
+    except Exception as ex:
+        print("seed_tecnicos_actividades error:", ex)
 
 init_db()
 
@@ -2463,36 +2505,56 @@ async function getTecnicos(){
   catch(e){ return ls('mtto_tecnicos')||[]; }
 }
 
+let _tecCache=[];
 async function renderTecLista(){
-  const tecs = await getTecnicos();
+  const tecs = await getTecnicos(); _tecCache = tecs;
   if(!tecs.length){
     document.getElementById('tec-lista').innerHTML = '<div style="font-size:12px;color:var(--td);padding:8px 0;">Sin técnicos registrados.</div>';
     return;
   }
-  document.getElementById('tec-lista').innerHTML = `
-    <table style="width:100%;border-collapse:collapse;">
-      <thead><tr style="background:var(--s2);">
-        <th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:left;">Nombre</th>
-        <th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:left;">Cargo</th>
-        <th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;">Acción</th>
-      </tr></thead>
-      <tbody>${tecs.map(t=>`<tr>
+  const act = tecs.filter(t=>t.activo!==false), baja = tecs.filter(t=>t.activo===false);
+  const fila = (t,b)=>`<tr style="${b?'opacity:.55;':''}">
         <td style="padding:8px 12px;font-size:12px;border-top:1px solid var(--bd);color:var(--tb);">${t.nombre}</td>
         <td style="padding:8px 12px;font-size:12px;border-top:1px solid var(--bd);">
-          <span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:8px;background:${t.cargo==='Supervisor'?'rgba(139,92,246,.15)':'rgba(59,130,246,.15)'};color:${t.cargo==='Supervisor'?'var(--purple)':'var(--blue)'};">${t.cargo}</span>
+          <span style="font-size:10px;font-weight:600;padding:2px 8px;border-radius:8px;background:${!t.cargo?'var(--s3)':t.cargo==='Supervisor'?'rgba(139,92,246,.15)':'rgba(59,130,246,.15)'};color:${!t.cargo?'var(--td)':t.cargo==='Supervisor'?'var(--purple)':'var(--blue)'};">${t.cargo||'Sin cargo'}</span>
         </td>
-        <td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;">
-          <button class="btn-icon del" onclick="eliminarTecnico(${t.id})" title="Eliminar">🗑</button>
+        <td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;white-space:nowrap;">
+          <button class="btn-icon" onclick="editarTecnico(${t.id})" title="Editar nombre y cargo">&#9998;</button>
+          <button class="btn-icon" onclick="bajaTecnico(${t.id},${b?'true':'false'})" title="${b?'Reactivar':'Dar de baja'}">${b?'&#8617;':'&#128683;'}</button>
+          ${b?`<button class="btn-icon del" onclick="eliminarTecnico(${t.id})" title="Eliminar definitivamente">🗑</button>`:''}
         </td>
-      </tr>`).join('')}</tbody>
-    </table>`;
+      </tr>`;
+  const cab = '<thead><tr style="background:var(--s2);"><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:left;">Nombre</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:left;">Cargo</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;">Acción</th></tr></thead>';
+  let h = '<table style="width:100%;border-collapse:collapse;">'+cab+'<tbody>'+act.map(t=>fila(t,false)).join('')+'</tbody></table>';
+  if(baja.length) h += '<div style="font-size:12px;font-weight:700;margin:16px 0 6px;color:var(--td);">Dados de baja ('+baja.length+') - se mantienen para los informes</div><table style="width:100%;border-collapse:collapse;"><tbody>'+baja.map(t=>fila(t,true)).join('')+'</tbody></table>';
+  document.getElementById('tec-lista').innerHTML = h;
+}
+
+async function editarTecnico(id){
+  const t=_tecCache.find(x=>x.id===id); if(!t) return;
+  const n=prompt('Nombre:',t.nombre); if(n===null) return;
+  const c=prompt('Cargo (ej: Técnico, Supervisor):',t.cargo||''); if(c===null) return;
+  try{
+    const r=await fetch('/api/tecnicos/'+id+'/editar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nombre:n.trim()||t.nombre,cargo:c.trim()})});
+    if(!r.ok) throw new Error('Error al guardar');
+    await renderTecLista(); await populateTecnicoSelect();
+  }catch(e){alert('Error: '+e.message);}
+}
+
+async function bajaTecnico(id,reactivar){
+  const t=_tecCache.find(x=>x.id===id); if(!t) return;
+  if(!reactivar && !confirm('¿Dar de baja a '+t.nombre+'? Ya no saldrá al registrar, pero se mantiene para los informes.')) return;
+  try{
+    const r=await fetch('/api/tecnicos/'+id+'/editar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({activo:!!reactivar})});
+    if(!r.ok) throw new Error('Error al guardar');
+    await renderTecLista(); await populateTecnicoSelect();
+  }catch(e){alert('Error: '+e.message);}
 }
 
 async function agregarTecnico(){
   const nombre=document.getElementById('tec-nombre').value.trim();
   const cargo=document.getElementById('tec-cargo').value.trim();
   if(!nombre){alert('Ingresa el nombre del técnico.');return;}
-  if(!cargo){alert('Ingresa el cargo del técnico.');return;}
   try{
     const r=await fetch('/api/tecnicos',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nombre,cargo})});
     if(!r.ok) throw new Error('Error al guardar');
@@ -2516,7 +2578,7 @@ async function populateTecnicoSelect(){
   const sel = document.getElementById('reg-tecnico');
   if(!sel) return;
   const current = sel.value;
-  const tecs = await getTecnicos();
+  const tecs = (await getTecnicos()).filter(t=>t.activo!==false);
   sel.innerHTML = '<option value="">-- Seleccionar técnico --</option>';
   tecs.forEach(t=>{
     const op = document.createElement('option');
