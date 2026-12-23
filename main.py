@@ -402,6 +402,7 @@ def seed_tecnicos_actividades():
 SECRET = (os.environ.get("SECRET_KEY") or hashlib.sha256((os.environ.get("DATABASE_URL", "") + "mtto-auth").encode()).hexdigest()).encode()
 ADMIN_PASS = os.environ.get("ADMIN_PASS", "cielo1112")
 DEMO_PASS = "demo1234"
+DEMO_ACTIVO = os.environ.get("DEMO_ACTIVO", "0") == "1"
 SECCIONES = ["dashboard", "alertas", "equipos", "calendario", "registro", "glpi", "actividades", "graficas", "reportes", "informe"]
 RANGO = {"ver": 1, "editar": 2, "total": 3}
 _intentos = {}
@@ -438,6 +439,7 @@ def info_usuario(p):
     if rol == "admin":
         return {"usuario": "Admin", "rol": "admin", "permisos": {s: "editar" for s in SECCIONES}, "tecnico": None}
     if rol == "demo":
+        if not DEMO_ACTIVO: return None
         return {"usuario": "Demo", "rol": "demo", "permisos": {s: "ver" for s in SECCIONES if s != "registro"}, "tecnico": None}
     try:
         conn = get_conn(); cur = conn.cursor()
@@ -528,7 +530,7 @@ def login(d: LoginIn, request: Request):
     p = None
     if u.lower() == "admin" and hmac.compare_digest(d.password, ADMIN_PASS):
         p = {"r": "admin", "e": exp}
-    elif u.lower() == "demo" and hmac.compare_digest(d.password, DEMO_PASS):
+    elif DEMO_ACTIVO and u.lower() == "demo" and hmac.compare_digest(d.password, DEMO_PASS):
         p = {"r": "demo", "e": exp}
     elif u.lower() not in ("admin", "demo"):
         try:
@@ -1547,10 +1549,6 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
       <button class="login-btn" onclick="enviarRegistro()">Enviar solicitud</button>
       <div class="login-error" id="reg-msg"></div>
       <div style="text-align:center;margin-top:12px;"><a href="#" onclick="mostrarRegistro(false);return false;" style="font-size:12px;color:#3b82f6;text-decoration:none;font-weight:600;">Volver a ingresar</a></div>
-    </div>
-    <div style="margin-top:12px;background:#0f1218;border:1px solid #1e2535;border-radius:8px;padding:10px 16px;text-align:center;">
-      <div style="font-size:10px;color:#4a5568;margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px;">Acceso Demo</div>
-      <div style="font-size:12px;color:#6b7a8d;">Usuario: <b style="color:#3b82f6;">Demo</b> &nbsp;|&nbsp; Contraseña: <b style="color:#3b82f6;">demo1234</b></div>
     </div>
     <div class="login-footer">
       <p>Desarrollado por</p>
