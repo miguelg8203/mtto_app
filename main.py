@@ -1630,10 +1630,10 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
       </div>
       <div class="form-row">
         <div class="form-group"><label>Especialidad</label><select class="form-control" id="act-f-esp"><option value="">--</option><option>ELECTROMECANICO</option><option>ELECTRICO</option><option>METALMECANICO</option><option>LOCATIVO</option><option>REFRIGERACION</option><option>EXTERNO</option></select></div>
-        <div class="form-group"><label>Responsable</label><input type="text" class="form-control" id="act-f-resp" list="act-dl-resp" placeholder="Nombre..."></div>
+        <div class="form-group"><label>Responsable(s)</label><div id="act-resp-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;"></div><div style="display:flex;gap:6px;"><select class="form-control" id="act-resp-sel"></select><button type="button" class="btn-secondary" style="white-space:nowrap;" onclick="addResp()">+ Agregar</button></div><input type="hidden" id="act-f-resp"></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Supervisor</label><input type="text" class="form-control" id="act-f-sup" list="act-dl-resp" placeholder="Nombre..."></div>
+        <div class="form-group"><label>Supervisor</label><select class="form-control" id="act-f-sup"></select></div>
         <div class="form-group"><label>Observaciones</label><input type="text" class="form-control" id="act-f-obs" placeholder="Observaciones..."></div>
       </div>
       <datalist id="act-dl-resp"></datalist>
@@ -2492,16 +2492,29 @@ function renderActTabla(){
   if(actPage<pages) pg+='<button class="pg-btn" onclick="actPage='+(actPage+1)+';renderActTabla()">→</button>';
   document.getElementById('act-pages').innerHTML=pg;
 }
-function openActModal(id){
+let _actResp=[];
+function pintarResp(){
+  document.getElementById('act-resp-chips').innerHTML=_actResp.map((n,i)=>'<span style="font-size:11px;padding:3px 8px;border-radius:10px;background:rgba(59,130,246,.15);color:var(--tb);">'+_esc(n)+' <a href="#" style="color:var(--red);text-decoration:none;font-weight:700;" onclick="quitarResp('+i+');return false;">&times;</a></span>').join('');
+  document.getElementById('act-f-resp').value=_actResp.join(' / ');
+}
+function addResp(){ const s=document.getElementById('act-resp-sel'); if(s.value&&_actResp.indexOf(s.value)<0){ _actResp.push(s.value); pintarResp(); } s.value=''; }
+function quitarResp(i){ _actResp.splice(i,1); pintarResp(); }
+async function openActModal(id){
   const a=id?_actCache.find(x=>x.id===id):null, g=k=>document.getElementById(k);
+  let nombres=[]; try{ nombres=(await getTecnicos()).filter(t=>t.activo!==false).map(t=>t.nombre); }catch(e){}
+  g('act-resp-sel').innerHTML='<option value="">-- Seleccionar técnico --</option>'+nombres.map(n=>'<option>'+_esc(n)+'</option>').join('');
+  const supV=a?(a.supervisor||''):''; const supN=(supV&&nombres.indexOf(supV)<0)?nombres.concat([supV]):nombres;
+  g('act-f-sup').innerHTML='<option value="">-- Sin supervisor --</option>'+supN.map(n=>'<option'+(n===supV?' selected':'')+'>'+_esc(n)+'</option>').join('');
+  _actResp=a&&a.responsable?String(a.responsable).split(' / ').map(x=>x.trim()).filter(Boolean):[]; pintarResp();
+  ['act-f-fecha','act-f-equipo','act-f-actividad','act-f-area','act-f-clas','act-f-crit','act-f-rime','act-f-esp'].forEach(k=>{ g(k).disabled=!!a; });
   g('act-modal-title').textContent=a?'Editar actividad':'Nueva actividad';
   g('act-id').value=a?a.id:''; g('act-origen').value=a?(a.origen||'MANUAL'):(actTipo==='glpi'?'GLPI':'MANUAL');
   g('act-f-fecha').value=a?a.fecha:TODAY.toISOString().split('T')[0]; g('act-f-ejec').value=a?a.fecha_ejec:'';
   g('act-f-equipo').value=a?a.equipo:''; g('act-f-actividad').value=a?a.actividad:'';
   g('act-f-area').value=a?a.area:'BENEFICIO'; g('act-f-clas').value=a?a.clasificacion:(actTipo==='glpi'?'GLPI':'');
   g('act-f-crit').value=a?a.criticidad:''; g('act-f-rime').value=a?a.rime:'';
-  g('act-f-esp').value=a?a.especialidad:''; g('act-f-resp').value=a?a.responsable:'';
-  g('act-f-sup').value=a?a.supervisor:''; g('act-f-obs').value=a?a.observaciones:'';
+  g('act-f-esp').value=a?a.especialidad:'';
+  g('act-f-obs').value=a?a.observaciones:'';
   g('act-delete-btn').style.display=a?'block':'none';
   g('act-modal-overlay').classList.add('on');
 }
