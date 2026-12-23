@@ -1125,7 +1125,7 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
           </div>
           <div class="form-group">
             <label>Año del plan</label>
-            <input type="text" class="form-control" id="cfg-year" value="2026">
+            <input type="text" class="form-control" id="cfg-year" value="2026" readonly title="Se actualiza solo con el año actual">
           </div>
         </div>
         <button class="btn-primary" onclick="guardarConfig()">&#128190; Guardar</button>
@@ -1452,7 +1452,7 @@ async function getRegistros(){
   catch(e){ return ls('mtto_registros')||[]; }
 }
 function getRegistrosSync(){ return _registrosCache || ls('mtto_registros') || []; }
-function getConfig(){ return ls('mtto_config')||{empresa:'Planta de Beneficio',year:'2026',pass:''}; }
+function getConfig(){ const c=ls('mtto_config')||{empresa:'Planta de Beneficio',pass:''}; c.year=String(new Date().getFullYear()); return c; }
 
 let currentArea='LB', DATA=[], eqFilter='TODOS', alertFilter='VENCIDO';
 let eqPage=1; const PER_PAGE=20;
@@ -2337,7 +2337,7 @@ async function exportCSV(){
   const rows=[['Área','Categoría','Equipo','Código','Frecuencia','Última','Próxima','Días','Estado']];
   areas.forEach(a=>getEquipos(a.id).forEach(e=>{ const ivs=calcIntervenciones(e.intervenciones); if(!ivs.length){ rows.push([a.nombre,e.categoria,e.descripcion,e.codigo||'','--','--','--','--','SIN DATOS']); } else { ivs.forEach(iv=>rows.push([a.nombre,e.categoria,e.descripcion,e.codigo||'',iv.frecuencia,iv.ultima_fecha||'',iv.proxima_fecha||'',iv.dias_para_proxima,iv.estado])); } }));
   const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\\n');
-  const a=document.createElement('a'); a.href='data:text/csv;charset=utf-8,\\uFEFF'+encodeURIComponent(csv); a.download='mantenimiento_2026.csv'; a.click();
+  const a=document.createElement('a'); a.href='data:text/csv;charset=utf-8,\\uFEFF'+encodeURIComponent(csv); a.download='mantenimiento_'+new Date().getFullYear()+'.csv'; a.click();
 }
 
 async function exportPDF(){
