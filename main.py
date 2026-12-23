@@ -1047,7 +1047,9 @@ body.demo [onclick*="openActModal"],body.demo [onclick*="eliminarActividad"],bod
         <select class="filt" id="act-clas" onchange="actPage=1;renderActTabla()"><option value="">Toda clasificación</option></select>
         <select class="filt" id="act-resp" onchange="actPage=1;renderActTabla()"><option value="">Todo responsable</option></select>
         <select class="filt" id="act-mes" onchange="actPage=1;renderActTabla()"><option value="">Todos los meses</option></select>
-        <button class="btn-primary" style="margin-left:auto;font-size:12px;padding:5px 14px;" onclick="openActModal()">+ Nueva actividad</button>
+        <button class="btn-secondary" style="margin-left:auto;font-size:12px;padding:5px 12px;" onclick="descargarActsCSV()" title="Descargar en Excel">&#11015; Excel</button>
+        <button class="btn-secondary" style="font-size:12px;padding:5px 12px;" onclick="descargarActsPDF()" title="Descargar en PDF">&#11015; PDF</button>
+        <button class="btn-primary" style="font-size:12px;padding:5px 14px;" onclick="openActModal()">+ Nueva actividad</button>
         <div class="search-box" style="width:200px;"><span>&#128269;</span><input type="text" id="act-q" placeholder="Buscar equipo o actividad..." oninput="actPage=1;renderActTabla()"></div>
       </div>
       <div id="act-mes-box" style="display:none;margin-bottom:14px;">
@@ -1909,7 +1911,7 @@ async function renderGraficas(){
   document.getElementById('chart-tabla-areas').innerHTML=`<table style="width:100%;border-collapse:collapse;"><thead><tr style="background:var(--s2);"><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:left;">Área</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;">Equipos</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;color:var(--red);">Venc.</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;color:var(--yellow);">Próx.</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;color:var(--green);">OK</th><th style="padding:8px 12px;font-size:11px;color:var(--td);text-align:center;">Cumplim.</th></tr></thead><tbody>${aStats.map(s=>{ const tot=s.v+s.p+s.ok; const pct=tot>0?Math.round(s.ok/tot*100):0; const col=pct>=80?'var(--green)':pct>=50?'var(--yellow)':'var(--red)'; return `<tr><td style="padding:8px 12px;border-top:1px solid var(--bd);font-size:12px;">${s.a.icono} <b style="color:var(--tb);">${s.a.nombre}</b></td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;">${getEquipos(s.a.id).length}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;color:var(--red);">${s.v}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;color:var(--yellow);">${s.p}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;font-size:12px;color:var(--green);">${s.ok}</td><td style="padding:8px 12px;border-top:1px solid var(--bd);text-align:center;"><span style="font-size:12px;font-weight:700;color:${col};">${pct}%</span></td></tr>`; }).join('')}</tbody></table>`;
 }
 
-let _actCache=[], _actView=[], actPage=1, actVista='lista', actSemSel=null; const ACT_PER=25;
+let _actRows=[], _actCache=[], _actView=[], actPage=1, actVista='lista', actSemSel=null; const ACT_PER=25;
 let actMesSel=(function(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); })();
 async function fetchActs(){
   try{ const r=await fetch('/api/actividades'); const d=await r.json(); _actCache=Array.isArray(d)?d:[]; }
@@ -1936,6 +1938,35 @@ async function planVencidas(){
     });
   }));
   return out;
+}
+function _actEstadoTxt(a){ const e=actEstado(a); return e==='EJECUTADA'?'Ejecutada':e==='ATRASADA'?'Atrasada ('+actDiasAtraso(a)+' d)':'Pendiente'; }
+function _actTituloVista(){
+  if(actVista!=='mes') return 'Lista de actividades';
+  let t='Actividades de '+new Date(parseInt(actMesSel.slice(0,4)),parseInt(actMesSel.slice(5,7))-1,1).toLocaleDateString('es-CO',{month:'long',year:'numeric'});
+  if(actSemSel) t+=' (semana desde el '+fmtDate(actSemSel)+')';
+  return t;
+}
+function descargarActsCSV(){
+  const rows=_actRows; if(!rows.length){ alert('No hay actividades para descargar con estos filtros.'); return; }
+  const NL=String.fromCharCode(10), CR=String.fromCharCode(13);
+  const q=v=>'"'+String(v==null?'':v).split(CR).join(' ').split(NL).join(' ').split('"').join('""')+'"';
+  const head=['Fecha programada','Equipo o dependencia','Actividad','Area','Clasificacion','Criticidad','RIME','Especialidad','Responsable','Supervisor','Fecha ejecucion','Estado','Observaciones'];
+  const lines=['sep=;',head.map(q).join(';')];
+  rows.forEach(a=>lines.push([a.fecha,a.equipo,a.actividad,a.area,a.clasificacion,a.criticidad,a.rime,a.especialidad,a.responsable,a.supervisor,a.fecha_ejec,_actEstadoTxt(a),a.observaciones].map(q).join(';')));
+  const blob=new Blob([String.fromCharCode(65279)+lines.join(NL)],{type:'text/csv;charset=utf-8;'});
+  const url=URL.createObjectURL(blob), l=document.createElement('a');
+  l.href=url; l.download='Actividades_mantenimiento_'+TODAY.toISOString().split('T')[0]+'.csv';
+  document.body.appendChild(l); l.click(); document.body.removeChild(l); setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function descargarActsPDF(){
+  const rows=_actRows; if(!rows.length){ alert('No hay actividades para descargar con estos filtros.'); return; }
+  const win=window.open('','_blank');
+  if(!win){ alert('El navegador bloqueó la ventana. Permite ventanas emergentes e intenta de nuevo.'); return; }
+  const cfg=getConfig();
+  const tr=rows.map(a=>'<tr><td>'+fmtDate(a.fecha)+'</td><td>'+_esc(a.equipo)+'</td><td>'+_esc(a.actividad)+'</td><td>'+_esc(a.area)+'</td><td>'+_esc(a.clasificacion)+'</td><td>'+_esc(a.criticidad)+(a.rime?' '+_esc(a.rime):'')+'</td><td>'+_esc(a.responsable)+'</td><td>'+(a.fecha_ejec?fmtDate(a.fecha_ejec):'')+'</td><td>'+_actEstadoTxt(a)+'</td></tr>').join('');
+  win.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Actividades de mantenimiento</title><style>body{font-family:Arial,sans-serif;margin:0;padding:16px;color:#1a2233;}h1{font-size:16px;margin:0 0 4px;}p{font-size:10px;color:#5b6678;margin:0 0 10px;}table{width:100%;border-collapse:collapse;}th{background:#e8edf5;text-align:left;font-size:9px;padding:5px;border:1px solid #c9d2e0;}td{font-size:9px;padding:4px 5px;border:1px solid #d5dce8;vertical-align:top;}tr{page-break-inside:avoid;}@page{size:A4 landscape;margin:10mm;}</style></head><body><h1>'+_esc(_actTituloVista())+'</h1><p>'+_esc(cfg.empresa||'Planta de Beneficio')+' · '+rows.length+' actividades · Generado el '+fmtDate(TODAY.toISOString().split('T')[0])+'</p><table><thead><tr><th>Fecha prog.</th><th>Equipo</th><th>Actividad</th><th>Área</th><th>Clasif.</th><th>Criticidad / RIME</th><th>Responsable</th><th>Ejecución</th><th>Estado</th></tr></thead><tbody>'+tr+'</tbody></table></body></html>');
+  win.document.close();
+  setTimeout(()=>{ win.focus(); win.print(); },500);
 }
 function setActVista(v){
   actVista=v; actPage=1; actSemSel=null;
@@ -2010,6 +2041,7 @@ function renderActTabla(){
   }
   const rk={ATRASADA:0,PENDIENTE:1,EJECUTADA:2};
   rows.sort((x,y)=>{ const sx=actEstado(x), sy=actEstado(y); if(rk[sx]!==rk[sy]) return rk[sx]-rk[sy]; if(sx==='EJECUTADA') return String(y.fecha_ejec).localeCompare(String(x.fecha_ejec)); return String(x.fecha).localeCompare(String(y.fecha)); });
+  _actRows=rows;
   let ej=0,pe=0,at=0; rows.forEach(a=>{ const s=actEstado(a); if(s==='EJECUTADA')ej++; else if(s==='ATRASADA')at++; else pe++; });
   const prg=rows.filter(a=>a.origen!=='PLAN'&&a.origen!=='GLPI'), prgEj=prg.filter(a=>actEstado(a)==='EJECUTADA').length;
   const pct=prg.length?Math.round(prgEj/prg.length*100):0;
