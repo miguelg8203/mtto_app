@@ -732,7 +732,7 @@ textarea.form-control{resize:vertical;}
 /* AREA INDICATOR */
 .area-indicator{display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--s2);border:1px solid var(--bd);border-radius:8px;font-size:12px;color:var(--t);}
 .area-dot{width:8px;height:8px;border-radius:50%;}
-body.demo [onclick*="openActModal"],body.demo [onclick*="eliminarActividad"],body.demo [onclick*="openEqModal"],body.demo [onclick*="eliminarEquipo"],body.demo [onclick*="eliminarRegistro"],body.demo [onclick*="editarRegistro"],body.demo [onclick*="irRegistrar"],body.demo [onclick*="goPage('registro'"]{display:none !important;}
+body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [onclick*="eliminarActividad"],body.demo [onclick*="openEqModal"],body.demo [onclick*="eliminarEquipo"],body.demo [onclick*="eliminarRegistro"],body.demo [onclick*="editarRegistro"],body.demo [onclick*="irRegistrar"],body.demo [onclick*="goPage('registro'"]{display:none !important;}
 </style>
 </head>
 <body>
@@ -1049,6 +1049,8 @@ body.demo [onclick*="openActModal"],body.demo [onclick*="eliminarActividad"],bod
         <select class="filt" id="act-mes" onchange="actPage=1;renderActTabla()"><option value="">Todos los meses</option></select>
         <button class="btn-secondary" style="margin-left:auto;font-size:12px;padding:5px 12px;" onclick="descargarActsCSV()" title="Descargar en Excel">&#11015; Excel</button>
         <button class="btn-secondary" style="font-size:12px;padding:5px 12px;" onclick="descargarActsPDF()" title="Descargar en PDF">&#11015; PDF</button>
+        <button class="btn-secondary" style="font-size:12px;padding:5px 12px;" onclick="document.getElementById(&#39;act-file&#39;).click()" title="Subir el Excel descargado con los cambios">&#11014; Subir Excel</button>
+        <input type="file" id="act-file" accept=".csv,text/csv" style="display:none" onchange="subirActs(this)">
         <button class="btn-primary" style="font-size:12px;padding:5px 14px;" onclick="openActModal()">+ Nueva actividad</button>
         <div class="search-box" style="width:200px;"><span>&#128269;</span><input type="text" id="act-q" placeholder="Buscar equipo o actividad..." oninput="actPage=1;renderActTabla()"></div>
       </div>
@@ -1950,9 +1952,9 @@ function descargarActsCSV(){
   const rows=_actRows; if(!rows.length){ alert('No hay actividades para descargar con estos filtros.'); return; }
   const NL=String.fromCharCode(10), CR=String.fromCharCode(13);
   const q=v=>'"'+String(v==null?'':v).split(CR).join(' ').split(NL).join(' ').split('"').join('""')+'"';
-  const head=['Fecha programada','Equipo o dependencia','Actividad','Area','Clasificacion','Criticidad','RIME','Especialidad','Responsable','Supervisor','Fecha ejecucion','Estado','Observaciones'];
+  const head=['ID','Fecha programada','Equipo o dependencia','Actividad','Area','Clasificacion','Criticidad','RIME','Especialidad','Responsable','Supervisor','Fecha ejecucion','Estado','Observaciones'];
   const lines=['sep=;',head.map(q).join(';')];
-  rows.forEach(a=>lines.push([a.fecha,a.equipo,a.actividad,a.area,a.clasificacion,a.criticidad,a.rime,a.especialidad,a.responsable,a.supervisor,a.fecha_ejec,_actEstadoTxt(a),a.observaciones].map(q).join(';')));
+  rows.forEach(a=>lines.push([(a.origen==='PLAN'?'':a.id),a.fecha,a.equipo,a.actividad,a.area,a.clasificacion,a.criticidad,a.rime,a.especialidad,a.responsable,a.supervisor,a.fecha_ejec,_actEstadoTxt(a),a.observaciones].map(q).join(';')));
   const blob=new Blob([String.fromCharCode(65279)+lines.join(NL)],{type:'text/csv;charset=utf-8;'});
   const url=URL.createObjectURL(blob), l=document.createElement('a');
   l.href=url; l.download='Actividades_'+(actVista==='mes'?(actSemSel?'semana_'+actSemSel:'mes_'+actMesSel):'lista')+'_'+rows.length+'_actividades.csv';
@@ -1967,6 +1969,76 @@ function descargarActsPDF(){
   win.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Actividades de mantenimiento</title><style>body{font-family:Arial,sans-serif;margin:0;padding:16px;color:#1a2233;}h1{font-size:16px;margin:0 0 4px;}p{font-size:10px;color:#5b6678;margin:0 0 10px;}table{width:100%;border-collapse:collapse;}th{background:#e8edf5;text-align:left;font-size:9px;padding:5px;border:1px solid #c9d2e0;}td{font-size:9px;padding:4px 5px;border:1px solid #d5dce8;vertical-align:top;}tr{page-break-inside:avoid;}@page{size:A4 landscape;margin:10mm;}</style></head><body><h1>'+_esc(_actTituloVista())+'</h1><p>'+_esc(cfg.empresa||'Planta de Beneficio')+' · '+rows.length+' actividades · Generado el '+fmtDate(TODAY.toISOString().split('T')[0])+'</p><table><thead><tr><th>Fecha prog.</th><th>Equipo</th><th>Actividad</th><th>Área</th><th>Clasif.</th><th>Criticidad / RIME</th><th>Responsable</th><th>Ejecución</th><th>Estado</th></tr></thead><tbody>'+tr+'</tbody></table></body></html>');
   win.document.close();
   setTimeout(()=>{ win.focus(); win.print(); },500);
+}
+function _parseCSV(txt){
+  const NL=String.fromCharCode(10), CR=String.fromCharCode(13);
+  if(txt.charCodeAt(0)===65279) txt=txt.slice(1);
+  const ls0=txt.split(NL);
+  let sk=0; if(ls0[0].toLowerCase().indexOf('sep=')===0) sk=1;
+  const hdr=(ls0[sk]||'').split(CR).join('');
+  const delim=(hdr.split(';').length>=hdr.split(',').length)?';':',';
+  const body=ls0.slice(sk).join(NL);
+  const rows=[]; let row=[], cur='', q=false;
+  for(let i=0;i<body.length;i++){
+    const c=body[i];
+    if(q){ if(c==='"'){ if(body[i+1]==='"'){ cur+='"'; i++; } else q=false; } else cur+=c; }
+    else if(c==='"') q=true;
+    else if(c===delim){ row.push(cur); cur=''; }
+    else if(c===NL){ row.push(cur); rows.push(row); row=[]; cur=''; }
+    else if(c!==CR) cur+=c;
+  }
+  if(cur!==''||row.length){ row.push(cur); rows.push(row); }
+  return rows;
+}
+function _normFecha(v){
+  v=String(v||'').trim(); if(!v) return '';
+  const p=v.split(' ')[0].split('/').join('-').split('.').join('-').split('-');
+  if(p.length!==3||p.some(x=>x===''||isNaN(x))) return null;
+  let y,m,d;
+  if(p[0].length===4){ y=+p[0]; m=+p[1]; d=+p[2]; } else if(p[2].length===4){ d=+p[0]; m=+p[1]; y=+p[2]; } else return null;
+  if(m<1||m>12||d<1||d>31) return null;
+  return y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+}
+async function subirActs(inp){
+  const f=inp.files[0]; inp.value=''; if(!f) return;
+  const nm=f.name.toLowerCase();
+  if(nm.endsWith('.xlsx')||nm.endsWith('.xls')){ alert('Guarda el archivo como CSV (Archivo > Guardar como > CSV) y súbelo de nuevo.'); return; }
+  const t=_parseCSV(await f.text());
+  if(!t.length){ alert('El archivo está vacío.'); return; }
+  const H=t[0].map(h=>String(h).trim().toLowerCase());
+  const iId=H.indexOf('id');
+  if(iId<0){ alert('El archivo no tiene la columna ID. Usa el Excel descargado desde Actividades.'); return; }
+  const cols={fecha_ejec:H.indexOf('fecha ejecucion'),responsable:H.indexOf('responsable'),supervisor:H.indexOf('supervisor'),observaciones:H.indexOf('observaciones')};
+  await fetchActs();
+  const cambios=[], errores=[]; let sinId=0, noEnc=0, igual=0;
+  t.slice(1).forEach((r,n)=>{
+    if(r.every(c=>String(c).trim()==='')) return;
+    const id=parseInt(r[iId]); if(!id){ sinId++; return; }
+    const a=_actCache.find(x=>x.id===id); if(!a){ noEnc++; return; }
+    const nuevo={}; let ok=true;
+    if(cols.fecha_ejec>=0){ const d=_normFecha(r[cols.fecha_ejec]); if(d===null){ errores.push('Fila '+(n+2)+': fecha de ejecución no válida'); ok=false; } else nuevo.fecha_ejec=d; }
+    ['responsable','supervisor','observaciones'].forEach(k=>{ if(cols[k]>=0) nuevo[k]=String(r[cols[k]]||'').trim(); });
+    if(!ok) return;
+    const dif=Object.keys(nuevo).filter(k=>String(a[k]||'')!==nuevo[k]);
+    if(dif.length) cambios.push({a,nuevo,dif}); else igual++;
+  });
+  const NL=String.fromCharCode(10);
+  if(!cambios.length){ alert('No hay cambios para guardar.'+NL+'Sin cambios: '+igual+(errores.length?NL+'Con error: '+errores.length+NL+errores.slice(0,5).join(NL):'')); return; }
+  const conEj=cambios.filter(c=>c.dif.includes('fecha_ejec')&&c.nuevo.fecha_ejec).length;
+  let msg='Se actualizarán '+cambios.length+' actividades ('+conEj+' con fecha de ejecución).'+NL+'Sin cambios: '+igual;
+  if(sinId||noEnc) msg+=NL+'Omitidas (sin ID o no encontradas): '+(sinId+noEnc);
+  if(errores.length) msg+=NL+'Con error (no se guardan): '+errores.length+NL+errores.slice(0,5).join(NL);
+  msg+=NL+NL+'¿Guardar los cambios?';
+  if(!confirm(msg)) return;
+  let okN=0, failN=0;
+  for(let i=0;i<cambios.length;i+=10){
+    await Promise.all(cambios.slice(i,i+10).map(async c=>{
+      try{ const r=await fetch('/api/actividades',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({},c.a,c.nuevo))}); if(r.ok) okN++; else failN++; }
+      catch(e){ failN++; }
+    }));
+  }
+  await renderActividades();
+  alert('Actividades actualizadas: '+okN+(failN?NL+'No se pudieron guardar: '+failN:''));
 }
 function setActVista(v){
   actVista=v; actPage=1; actSemSel=null;
