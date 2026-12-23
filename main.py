@@ -519,6 +519,13 @@ body.light .login-overlay{--bg:#0a0c10;}
 .stat-card.purple::before{background:var(--purple);}
 .stat-val{font-size:32px;font-weight:800;color:var(--tb);line-height:1;margin-bottom:4px;}
 .stat-lbl{font-size:12px;color:var(--td);font-weight:500;}
+#act-kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:14px;}
+@media(max-width:700px){
+  #act-kpis{grid-template-columns:repeat(3,1fr);gap:8px;}
+  #act-kpis .stat-card{padding:10px 8px;text-align:center;}
+  #act-kpis .stat-val{font-size:24px;}
+  #act-kpis .stat-lbl{font-size:10px;}
+}
 .stat-sub{font-size:11px;color:var(--td);margin-top:6px;}
 .stat-icon{position:absolute;right:16px;top:16px;font-size:28px;opacity:.15;}
 
@@ -1048,7 +1055,7 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
 
     <!-- REPORTES -->
     <div class="page" id="page-actividades">
-      <div id="act-kpis" style="display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:14px;"></div>
+      <div id="act-kpis"></div>
       <div class="filter-bar">
         <button class="filt on" id="act-v-lista" onclick="setActVista('lista')">&#128203; Lista</button>
         <button class="filt" id="act-v-mes" onclick="setActVista('mes')">&#128197; Mes a mes</button>
