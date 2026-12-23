@@ -403,7 +403,7 @@ SECRET = (os.environ.get("SECRET_KEY") or hashlib.sha256((os.environ.get("DATABA
 ADMIN_PASS = os.environ.get("ADMIN_PASS", "cielo1112")
 DEMO_PASS = "demo1234"
 SECCIONES = ["dashboard", "alertas", "equipos", "calendario", "registro", "glpi", "actividades", "graficas", "reportes", "informe"]
-RANGO = {"ver": 1, "editar": 2}
+RANGO = {"ver": 1, "editar": 2, "total": 3}
 _intentos = {}
 
 def hash_pw(pw, salt=None):
@@ -632,7 +632,9 @@ def listar_permisos():
 @app.post("/api/permisos")
 def guardar_permiso(d: PermisoIn):
     cargo = d.cargo.strip().upper()
-    if not cargo or d.seccion not in SECCIONES or d.nivel not in ("none", "ver", "editar"):
+    if not cargo or d.seccion not in SECCIONES or d.nivel not in ("none", "ver", "editar", "total"):
+        raise HTTPException(400, "Datos no válidos")
+    if d.nivel == "total" and d.seccion not in ("actividades", "glpi"):
         raise HTTPException(400, "Datos no válidos")
     conn = get_conn(); cur = conn.cursor()
     if d.nivel == "none":
@@ -681,8 +683,15 @@ def get_actividades():
     return rows
 
 @app.post("/api/actividades")
-def save_actividad(a: ActividadIn):
+def save_actividad(a: ActividadIn, request: Request):
     conn = get_conn(); cur = conn.cursor()
+    info = getattr(request.state, "info", None)
+    if info and info["rol"] != "admin" and not tiene(info, ["actividades", "glpi"], "total") and a.id:
+        cur.execute("SELECT * FROM actividades WHERE id=%s", (a.id,))
+        ex = cur.fetchone()
+        if ex:
+            for k in ("fecha", "equipo", "actividad", "criticidad", "rime", "area", "clasificacion", "especialidad", "supervisor", "origen"):
+                setattr(a, k, ex[k] if ex[k] is not None else "")
     aid = a.id
     if not aid:
         cur.execute("SELECT COALESCE(MAX(id),0)+1 as n FROM actividades")
@@ -2514,7 +2523,8 @@ async function openActModal(id){
   const supV=a?(a.supervisor||''):''; const supN=(supV&&nombres.indexOf(supV)<0)?nombres.concat([supV]):nombres;
   g('act-f-sup').innerHTML='<option value="">-- Sin supervisor --</option>'+supN.map(n=>'<option'+(n===supV?' selected':'')+'>'+_esc(n)+'</option>').join('');
   _actResp=a&&a.responsable?String(a.responsable).split(' / ').map(x=>x.trim()).filter(Boolean):[]; pintarResp();
-  ['act-f-fecha','act-f-equipo','act-f-actividad','act-f-area','act-f-clas','act-f-crit','act-f-rime','act-f-esp'].forEach(k=>{ g(k).disabled=!!a; });
+  const _ses0=window._ses||{}, _total=(_ses0.rol==='admin')||(nivelSec('actividades')==='total')||(nivelSec('glpi')==='total');
+  ['act-f-fecha','act-f-equipo','act-f-actividad','act-f-area','act-f-clas','act-f-crit','act-f-rime','act-f-esp','act-f-sup'].forEach(k=>{ g(k).disabled=!!a&&!_total; });
   g('act-modal-title').textContent=a?'Editar actividad':'Nueva actividad';
   g('act-id').value=a?a.id:''; g('act-origen').value=a?(a.origen||'MANUAL'):(actTipo==='glpi'?'GLPI':'MANUAL');
   g('act-f-fecha').value=a?a.fecha:TODAY.toISOString().split('T')[0]; g('act-f-ejec').value=a?a.fecha_ejec:'';
@@ -2900,7 +2910,7 @@ function puedeVer(k){
 }
 function ajustarSoloLectura(k){
   const ses=window._ses||{};
-  const ro=(ses.rol==='demo')||(ses.rol==='user'&&SECCIONES_APP.indexOf(k)>=0&&nivelSec(k)!=='editar');
+  const ro=(ses.rol==='demo')||(ses.rol==='user'&&SECCIONES_APP.indexOf(k)>=0&&nivelSec(k)!=='editar'&&nivelSec(k)!=='total');
   document.body.classList.toggle('demo',!!ro);
   document.body.classList.toggle('demo-rol',ses.rol==='demo');
 }
@@ -3301,7 +3311,7 @@ async function renderAccesos(){
     if(!pm.cargos.length) ep.innerHTML='<div style="font-size:12px;color:var(--td);">Aún no hay cargos. Ponle un cargo a los técnicos (por ejemplo Supervisor o Técnico) y vuelve aquí.</div>';
     else ep.innerHTML='<table style="width:100%;border-collapse:collapse;min-width:760px;"><thead><tr style="background:var(--s2);"><th style="'+th+'">Cargo</th>'+pm.secciones.map(k=>'<th style="'+th+'">'+SEC_LAB[k]+'</th>').join('')+'</tr></thead><tbody>'+pm.cargos.map((c,i)=>'<tr><td style="'+td+'font-weight:700;color:var(--tb);">'+c+'</td>'+pm.secciones.map(k=>{
       const v=(pm.permisos[c]||{})[k]||'none';
-      return '<td style="'+td+'"><select class="filt" style="font-size:11px;padding:3px 4px;" onchange="setPermiso('+i+',&#39;'+k+'&#39;,this.value)"><option value="none"'+(v==='none'?' selected':'')+'>Sin acceso</option><option value="ver"'+(v==='ver'?' selected':'')+'>Ver</option><option value="editar"'+(v==='editar'?' selected':'')+'>Editar</option></select></td>';
+      return '<td style="'+td+'"><select class="filt" style="font-size:11px;padding:3px 4px;" onchange="setPermiso('+i+',&#39;'+k+'&#39;,this.value)"><option value="none"'+(v==='none'?' selected':'')+'>Sin acceso</option><option value="ver"'+(v==='ver'?' selected':'')+'>Ver</option><option value="editar"'+(v==='editar'?' selected':'')+'>'+((k==='actividades'||k==='glpi')?'Editar limitado':'Editar')+'</option>'+((k==='actividades'||k==='glpi')?'<option value="total"'+(v==='total'?' selected':'')+'>Editar todo</option>':'')+'</select></td>';
     }).join('')+'</tr>').join('')+'</tbody></table>';
   }catch(e){ eu.innerHTML='<div style="color:var(--red);font-size:12px;">'+e.message+'</div>'; }
 }
