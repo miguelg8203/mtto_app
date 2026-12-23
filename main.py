@@ -1088,7 +1088,7 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
     </div>
 
     <div class="page" id="page-informe">
-      <div class="filter-bar"><button class="btn-primary" onclick="descargarInformePDF()">&#11015; Descargar PDF</button></div>
+      <div class="filter-bar"><select class="filt" id="inf-tipo" onchange="infTipo=this.value;pintarInforme()"><option value="mtto">Mantenimiento</option><option value="glpi">GLPI</option></select><select class="filt" id="inf-anio" onchange="infAnio=this.value;pintarInforme()"></select><button class="btn-primary" onclick="descargarInformePDF()">&#11015; Descargar PDF</button></div>
       <div id="informe-content" style="padding:4px 2px 24px;"></div>
     </div>
     <div class="page" id="page-reportes">
@@ -2196,7 +2196,7 @@ async function eliminarActividad(){
   closeActModal(); await renderActividades();
 }
 
-let _informeD=null;
+let _informeD=null, infTipo='mtto', infAnio=String(new Date().getFullYear());
 function _esc(t){ return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 async function datosInforme(){
   const areas=getAreas();
@@ -2221,7 +2221,8 @@ function _st(list){
 }
 function informeHTML(D,light){
   const C=light?{card:'#f3f6fb',tx:'#1a2233',mut:'#5b6678',bd:'#d5dce8',blue:'#2563eb',red:'#dc2626',yel:'#d97706',grn:'#16a34a',bar:'#e3e8f1'}:{card:'#151922',tx:'#e8edf8',mut:'#8a97ad',bd:'#232b3d',blue:'#3b82f6',red:'#ef4444',yel:'#f59e0b',grn:'#10b981',bar:'#1c2130'};
-  const cfg=getConfig(), all=_st(D.items);
+  const cfg=getConfig(), all=_st(D.items), anio=String(infAnio);
+  D=Object.assign({},D,{regs:D.regs.filter(r=>String(r.fecha||'').slice(0,4)===anio),acts:(D.acts||[]).filter(x=>String(x.fecha||'').slice(0,4)===anio)});
   const box='background:'+C.card+';border:1px solid '+C.bd+';border-radius:10px;padding:14px;';
   const h2=(n,t)=>'<h2 style="font-size:14px;color:'+C.blue+';margin:22px 0 10px;border-bottom:1px solid '+C.bd+';padding-bottom:6px;">'+n+'. '+t+'</h2>';
   const kpi=(val,lab,col)=>'<div style="'+box+'flex:1;min-width:110px;text-align:center;"><div style="font-size:26px;font-weight:800;color:'+col+';">'+val+'</div><div style="font-size:10px;color:'+C.mut+';margin-top:2px;">'+lab+'</div></div>';
@@ -2231,8 +2232,10 @@ function informeHTML(D,light){
   const colPct=p=>p>=80?C.grn:p>=50?C.yel:C.red;
   // 1 resumen
   let html='<div style="color:'+C.tx+';font-family:Arial,sans-serif;">';
-  html+='<div style="margin-bottom:14px;"><div style="font-size:20px;font-weight:800;">Informe de Mantenimiento Preventivo '+_esc(cfg.year||2026)+'</div><div style="font-size:11px;color:'+C.mut+';margin-top:4px;">'+_esc(cfg.empresa||'Planta de Beneficio')+' · Generado el '+new Date().toLocaleDateString('es-CO',{day:'2-digit',month:'long',year:'numeric'})+'</div></div>';
+  html+='<div style="margin-bottom:14px;"><div style="font-size:20px;font-weight:800;">'+(infTipo==='glpi'?'Informe de Solicitudes GLPI ':'Informe de Mantenimiento Preventivo ')+_esc(anio)+'</div><div style="font-size:11px;color:'+C.mut+';margin-top:4px;">'+_esc(cfg.empresa||'Planta de Beneficio')+' · Generado el '+new Date().toLocaleDateString('es-CO',{day:'2-digit',month:'long',year:'numeric'})+'</div></div>';
+  const head=html; html='';
   html+=h2(1,'Resumen general');
+  html+='<div style="font-size:10px;color:'+C.mut+';margin-bottom:8px;">Las secciones 1 a 3 muestran el estado actual de los equipos. Las secciones 4 y 5 corresponden al año '+_esc(anio)+'.</div>';
   html+='<div style="display:flex;gap:10px;flex-wrap:wrap;">'+kpi(D.totEq,'Equipos',C.blue)+kpi(all.con,'Actividades con fecha',C.tx)+kpi(all.pct+'%','Al día',colPct(all.pct))+kpi(all.v,'Vencidas',C.red)+kpi(all.p,'Próximas (30 d)',C.yel)+kpi(all.ok,'Vigentes',C.grn)+'</div>';
   html+='<div style="font-size:10px;color:'+C.mut+';margin-top:6px;">Al día = actividades vigentes o próximas sobre el total de actividades con fecha registrada. Equipos o frecuencias sin fecha: '+all.sin+'.</div>';
   html+='<table style="width:100%;border-collapse:collapse;margin-top:12px;"><thead><tr><th style="'+th+'">Área</th><th style="'+th+'">Equipos</th><th style="'+th+'">Vencidas</th><th style="'+th+'">Próximas</th><th style="'+th+'">Vigentes</th><th style="'+th+'">Sin datos</th><th style="'+th+'width:25%;">Al día</th></tr></thead><tbody>';
@@ -2276,9 +2279,8 @@ function informeHTML(D,light){
   html+='</div><div style="font-size:10px;color:'+C.mut+';margin-top:6px;">Cada actividad se cuenta en el mes de su próximo vencimiento (última fecha + ciclo de la frecuencia).</div>';
   // 4 ejecucion
   html+=h2(4,'Revisión de ejecución');
-  const anio=String(cfg.year||TODAY.getFullYear());
   const regsAnio=D.regs.filter(r=>String(r.fecha||'').slice(0,4)===anio);
-  const m6=[]; for(let i=5;i>=0;i--){ const d=new Date(base.getFullYear(),base.getMonth()-i,1); m6.push({k:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'),lab:d.toLocaleDateString('es-CO',{month:'short',year:'2-digit'}),n:0}); }
+  const m6=[]; for(let i=5;i>=0;i--){ const bm=(anio===String(TODAY.getFullYear()))?base:new Date(+anio,11,1); const d=new Date(bm.getFullYear(),bm.getMonth()-i,1); m6.push({k:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'),lab:d.toLocaleDateString('es-CO',{month:'short',year:'2-digit'}),n:0}); }
   D.regs.forEach(r=>{ const m=m6.find(m=>m.k===String(r.fecha||'').slice(0,7)); if(m)m.n++; });
   const mx6=Math.max(1,...m6.map(m=>m.n));
   html+='<div style="display:flex;gap:10px;flex-wrap:wrap;">'+kpi(regsAnio.length,'Intervenciones registradas en '+_esc(anio),C.blue)+kpi(new Set(regsAnio.map(r=>r.equipo_id+'-'+r.area_id)).size,'Equipos intervenidos',C.grn)+kpi(new Set(regsAnio.map(r=>r.tecnico).filter(Boolean)).size,'Técnicos activos',C.tx)+'</div>';
@@ -2310,8 +2312,10 @@ function informeHTML(D,light){
     const mk=Object.keys(pm).sort();
     html+='<div style="font-size:12px;font-weight:700;margin:14px 0 6px;">Cumplimiento por mes</div><div style="'+box+'">'+mk.map(k=>{ const c=cnt(pm[k]); return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px;"><div style="width:70px;font-size:10px;color:'+C.mut+';">'+new Date(k+'-01T00:00:00').toLocaleDateString('es-CO',{month:'short',year:'2-digit'})+'</div><div style="flex:1;">'+bar(c.pct,colPct(c.pct))+'</div><div style="width:110px;font-size:10px;text-align:right;"><b>'+c.e+'/'+c.n+'</b> <span style="color:'+C.mut+';">('+c.pct+'%)</span></div></div>'; }).join('')+'</div>';
   }
+  const bodyM=html; html='';
+  if(!glpi.length) html+='<div style="font-size:12px;color:'+C.mut+';margin-top:14px;">No hay solicitudes GLPI en '+_esc(anio)+'.</div>';
   if(glpi.length){
-    html+=h2(6,'Solicitudes GLPI');
+    html+=h2(1,'Solicitudes GLPI');
     const cg=l=>{ let e=0,at=0,pe=0; l.forEach(x=>{ const s=actEstado(x); if(s==='EJECUTADA')e++; else if(s==='ATRASADA')at++; else pe++; }); return {e,at,pe,n:l.length,pct:l.length?Math.round(e/l.length*100):0}; };
     const tg=cg(glpi);
     html+='<div style="display:flex;gap:10px;flex-wrap:wrap;">'+kpi(tg.n,'Solicitudes',C.blue)+kpi(tg.e,'Atendidas',C.grn)+kpi(tg.pct+'%','Atención',colPct(tg.pct))+kpi(tg.at,'Atrasadas',C.red)+kpi(tg.pe,'Pendientes',C.yel)+'</div>';
@@ -2323,20 +2327,28 @@ function informeHTML(D,light){
     };
     html+=grupoG('area','Solicitudes por área','Área')+grupoG('especialidad','Solicitudes por especialidad','Especialidad');
   }
-  html+='</div>';
-  return html;
+  return head+(infTipo==='glpi'?html:bodyM)+'</div>';
+}
+function pintarInforme(){
+  const el=document.getElementById('informe-content'); if(!_informeD) return;
+  const ys=new Set([String(new Date().getFullYear()),String(infAnio)]);
+  _informeD.regs.forEach(r=>{ const y=String(r.fecha||'').slice(0,4); if(y.length===4) ys.add(y); });
+  (_informeD.acts||[]).forEach(x=>{ const y=String(x.fecha||'').slice(0,4); if(y.length===4) ys.add(y); });
+  const sa=document.getElementById('inf-anio'); sa.innerHTML=Array.from(ys).sort().reverse().map(y=>'<option value="'+y+'"'+(y===String(infAnio)?' selected':'')+'>'+y+'</option>').join('');
+  document.getElementById('inf-tipo').value=infTipo;
+  el.innerHTML=informeHTML(_informeD,document.body.classList.contains('light'));
 }
 async function renderInforme(){
   const el=document.getElementById('informe-content');
   el.innerHTML='<div style="padding:20px;color:var(--td);">Generando informe...</div>';
-  try{ _informeD=await datosInforme(); el.innerHTML=informeHTML(_informeD,document.body.classList.contains('light')); }
+  try{ _informeD=await datosInforme(); pintarInforme(); }
   catch(e){ el.innerHTML='<div style="padding:20px;color:var(--red);">No se pudo generar el informe: '+_esc(e.message)+'</div>'; }
 }
 async function descargarInformePDF(){
   if(!_informeD) _informeD=await datosInforme();
   const win=window.open('','_blank');
   if(!win){ alert('El navegador bloqueó la ventana. Permite ventanas emergentes e intenta de nuevo.'); return; }
-  win.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Informe Mantenimiento '+_esc(getConfig().year||2026)+'</title><style>body{margin:0;padding:22px;background:#fff;}@page{size:A4;margin:12mm;}table{page-break-inside:auto;}tr{page-break-inside:avoid;}</style></head><body>'+informeHTML(_informeD,true)+'</body></html>');
+  win.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Informe '+(infTipo==='glpi'?'GLPI':'Mantenimiento')+' '+_esc(infAnio)+'</title><style>body{margin:0;padding:22px;background:#fff;}@page{size:A4;margin:12mm;}table{page-break-inside:auto;}tr{page-break-inside:avoid;}</style></head><body>'+informeHTML(_informeD,true)+'</body></html>');
   win.document.close();
   setTimeout(()=>{ win.focus(); win.print(); },500);
 }
