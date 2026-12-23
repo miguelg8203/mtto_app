@@ -1955,7 +1955,7 @@ function descargarActsCSV(){
   rows.forEach(a=>lines.push([a.fecha,a.equipo,a.actividad,a.area,a.clasificacion,a.criticidad,a.rime,a.especialidad,a.responsable,a.supervisor,a.fecha_ejec,_actEstadoTxt(a),a.observaciones].map(q).join(';')));
   const blob=new Blob([String.fromCharCode(65279)+lines.join(NL)],{type:'text/csv;charset=utf-8;'});
   const url=URL.createObjectURL(blob), l=document.createElement('a');
-  l.href=url; l.download='Actividades_mantenimiento_'+TODAY.toISOString().split('T')[0]+'.csv';
+  l.href=url; l.download='Actividades_'+(actVista==='mes'?(actSemSel?'semana_'+actSemSel:'mes_'+actMesSel):'lista')+'_'+rows.length+'_actividades.csv';
   document.body.appendChild(l); l.click(); document.body.removeChild(l); setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function descargarActsPDF(){
