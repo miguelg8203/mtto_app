@@ -1478,30 +1478,6 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
         <button class="btn-primary" onclick="guardarConfig()">&#128190; Guardar</button>
       </div>
       <div class="config-section">
-        <h3>&#128274; Contraseña de Supervisor</h3>
-        <p style="font-size:12px;color:var(--td);margin-bottom:12px;">Esta contraseña protegerá acciones críticas como eliminar áreas o equipos.</p>
-        <div class="form-group" style="margin-bottom:14px;max-width:300px;">
-          <label>Usuario</label>
-          <input type="text" class="form-control" id="cfg-usuario" placeholder="Nombre de usuario">
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>Contraseña actual</label>
-            <input type="password" class="form-control" id="cfg-pass-actual" placeholder="Dejar vacío si no está configurada">
-          </div>
-          <div class="form-group">
-            <label>Nueva contraseña</label>
-            <input type="password" class="form-control" id="cfg-pass-nueva" placeholder="Mínimo 4 caracteres">
-          </div>
-        </div>
-        <div class="form-group" style="margin-bottom:14px;max-width:300px;">
-          <label>Confirmar contraseña</label>
-          <input type="password" class="form-control" id="cfg-pass-confirm" placeholder="Repetir nueva contraseña">
-        </div>
-        <button class="btn-primary" onclick="confirmarPin()">&#128274; Actualizar Contraseña</button>
-      </div>
-
-      <div class="config-section">
         <h3>&#128190; Datos y Respaldo</h3>
         <p style="font-size:12px;color:var(--td);margin-bottom:12px;">Exporta todos los datos de la app o impórtalos desde un respaldo.</p>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
