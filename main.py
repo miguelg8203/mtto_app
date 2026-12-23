@@ -472,6 +472,14 @@ def regla(m, p, info):
     if p.startswith("/api/actividades"): return tiene(info, ["actividades", "glpi"], "editar")
     return False
 
+PRESENCIA = {}
+
+@app.get("/api/usuarios-en-linea")
+def usuarios_en_linea():
+    ahora = time.time()
+    return sorted([{"usuario": k, "rol": v["rol"], "tecnico": v["tecnico"], "hace": int(ahora - v["ts"])}
+                   for k, v in PRESENCIA.items() if ahora - v["ts"] <= 180], key=lambda x: x["hace"])
+
 @app.middleware("http")
 async def auth_mw(request: Request, call_next):
     path = request.url.path
@@ -485,6 +493,7 @@ async def auth_mw(request: Request, call_next):
     if not regla(request.method, path, info):
         return JSONResponse({"detail": "Sin permiso para esta acción"}, status_code=403)
     request.state.info = info
+    PRESENCIA[info["usuario"]] = {"rol": info["rol"], "tecnico": (info.get("tecnico") or {}).get("nombre", ""), "ts": time.time()}
     return await call_next(request)
 
 class LoginIn(BaseModel):
@@ -1452,6 +1461,7 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
       <div class="config-section">
         <h3>&#128273; Usuarios</h3>
         <p style="font-size:12px;color:var(--td);margin-bottom:12px;">Aprueba las solicitudes y vincula cada usuario con su técnico. El acceso depende del cargo de ese técnico.</p>
+        <div id="acc-online" style="margin-bottom:14px;"></div>
         <div id="acc-usuarios"></div>
       </div>
       <div class="config-section">
@@ -3214,7 +3224,19 @@ function mostrarTareaFreq(){
 }
 
 let _accCargos=[], _accUsers=[], _accTecs=[];
+async function renderOnline(){
+  const e=document.getElementById('acc-online'); if(!e) return;
+  try{
+    const r=await fetch('/api/usuarios-en-linea'); if(!r.ok) return; const l=await r.json();
+    const rol={admin:'Administrador',demo:'Demo',user:'Usuario'};
+    e.innerHTML='<div style="font-size:12px;font-weight:700;color:var(--tb);margin-bottom:6px;"><span style="color:var(--green);">&#9679;</span> Conectados ahora ('+l.length+')</div>'
+      +(l.length?l.map(u=>'<span style="display:inline-block;font-size:11px;padding:3px 10px;margin:0 6px 6px 0;border-radius:10px;background:rgba(16,185,129,.12);color:var(--tb);">'+u.usuario+(u.tecnico?' - '+u.tecnico:'')+' <span style="color:var(--td);">('+rol[u.rol]+(u.hace>=60?', hace '+Math.floor(u.hace/60)+' min':'')+')</span></span>').join(''):'<span style="font-size:12px;color:var(--td);">Nadie conectado en este momento.</span>');
+  }catch(x){}
+}
+setInterval(function(){ const p=document.getElementById('page-accesos'); if(p&&p.classList.contains('on')&&document.visibilityState==='visible') renderOnline(); },30000);
+setInterval(function(){ if(window._ses&&window._ses.token&&document.visibilityState==='visible'&&navigator.onLine) fetch('/api/me').catch(function(){}); },60000);
 async function renderAccesos(){
+  renderOnline();
   const eu=document.getElementById('acc-usuarios'), ep=document.getElementById('acc-permisos');
   eu.innerHTML='<div style="padding:8px;color:var(--td);font-size:12px;">Cargando...</div>'; ep.innerHTML='';
   try{
