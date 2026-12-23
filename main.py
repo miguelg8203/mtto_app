@@ -60,6 +60,7 @@ def init_db():
         quitar_lb_9()
         init_actividades()
         seed_tecnicos_actividades()
+        init_hojas()
         init_usuarios()
     except Exception as e:
         print("DB init error:", e)
@@ -465,6 +466,7 @@ def regla(m, p, info):
     if info["rol"] == "admin": return True
     if p.startswith("/api/usuarios") or p.startswith("/api/permisos") or p.startswith("/api/debug"): return False
     if p == "/api/me": return True
+    if p.startswith("/api/hojas-vida"): return m == "GET" and tiene(info, ["equipos"], "ver")
     if m == "GET":
         if p.startswith("/api/actividades"): return tiene(info, ["actividades", "glpi", "informe"], "ver")
         return bool(info["permisos"])
@@ -646,6 +648,83 @@ def guardar_permiso(d: PermisoIn):
                        ON CONFLICT (cargo, seccion) DO UPDATE SET nivel=EXCLUDED.nivel""", (cargo, d.seccion, d.nivel))
     conn.commit(); cur.close(); conn.close()
     return {"ok": True}
+
+# ── HOJA DE VIDA DE EQUIPOS (Excel) ──────────────────────
+def init_hojas():
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("""CREATE TABLE IF NOT EXISTS hojas_vida (
+            equipo_id BIGINT PRIMARY KEY, nombre TEXT, archivo BYTEA, datos JSONB, subido TEXT)""")
+        conn.commit(); cur.close(); conn.close()
+    except Exception as ex:
+        print("init_hojas error:", ex)
+
+def _txt(v):
+    return "" if v is None else str(v).strip()
+
+def leer_hoja_vida(raw: bytes):
+    import io, openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+    fi = next((w for w in wb.worksheets if "FICHA" in w.title.upper()), None)
+    pl = next((w for w in wb.worksheets if "PLAN" in w.title.upper()), None)
+    if fi is None:
+        raise ValueError("No encontré la hoja FICHA TECNICA en el Excel.")
+    c = lambda ws, a: _txt(ws[a].value)
+    juntar = lambda ws, col, r1, r2: [x for x in (_txt(ws[f"{col}{r}"].value) for r in range(r1, r2 + 1)) if x]
+    datos = {
+        "equipo": c(fi, "C5"), "serie": c(fi, "C6"), "modelo": c(fi, "C7"), "marca": c(fi, "C8"), "criticidad": c(fi, "C9"),
+        "ubicacion": c(fi, "G5"), "codigo_mtto": c(fi, "G6"), "codigo_contable": c(fi, "G7"), "centro_costo": c(fi, "G9"),
+        "generales": c(fi, "B12"), "tecnicas": juntar(fi, "B", 14, 19), "funcion": c(fi, "B21"),
+        "seguridad": juntar(fi, "B", 23, 27), "mtto_frecuencia": juntar(fi, "B", 30, 36), "plan": [],
+    }
+    if pl is not None:
+        for r in range(14, min(pl.max_row, 60) + 1):
+            fila = [_txt(pl.cell(row=r, column=k).value) for k in range(2, 8)]
+            if any(x.lower().startswith("realiz") for x in fila): break
+            if any(fila): datos["plan"].append(fila)
+    if not any([datos["equipo"], datos["serie"], datos["modelo"], datos["marca"], datos["funcion"], datos["plan"]]):
+        raise ValueError("El Excel no tiene datos en las celdas de la plantilla de hoja de vida.")
+    return datos
+
+@app.post("/api/hojas-vida/{equipo_id}")
+async def subir_hoja_vida(equipo_id: int, request: Request):
+    try:
+        d = await request.json()
+        raw = base64.b64decode(str(d.get("base64", "")).split(",")[-1])
+    except Exception:
+        raise HTTPException(400, "Archivo no válido")
+    if len(raw) > 8 * 1024 * 1024: raise HTTPException(400, "El archivo supera 8 MB")
+    if raw[:2] != b"PK": raise HTTPException(400, "Sube un archivo Excel .xlsx")
+    try:
+        datos = await run_in_threadpool(leer_hoja_vida, raw)
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+    except Exception:
+        raise HTTPException(400, "No se pudo leer el Excel. Revisa que sea .xlsx con el formato de la hoja de vida.")
+    nombre = re.sub(r"[^A-Za-z0-9 ._-]", "_", str(d.get("nombre", "hoja_de_vida.xlsx")))[:120] or "hoja_de_vida.xlsx"
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("""INSERT INTO hojas_vida (equipo_id, nombre, archivo, datos, subido) VALUES (%s,%s,%s,%s,%s)
+                   ON CONFLICT (equipo_id) DO UPDATE SET nombre=EXCLUDED.nombre, archivo=EXCLUDED.archivo, datos=EXCLUDED.datos, subido=EXCLUDED.subido""",
+                (equipo_id, nombre, psycopg2.Binary(raw), json.dumps(datos), time.strftime("%Y-%m-%d %H:%M")))
+    conn.commit(); cur.close(); conn.close()
+    return {"ok": True, "datos": datos}
+
+@app.get("/api/hojas-vida/{equipo_id}")
+def ver_hoja_vida(equipo_id: int):
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("SELECT nombre, datos, subido FROM hojas_vida WHERE equipo_id=%s", (equipo_id,))
+    r = cur.fetchone(); cur.close(); conn.close()
+    if not r: return {"existe": False}
+    return {"existe": True, "nombre": r["nombre"], "datos": r["datos"], "subido": r["subido"]}
+
+@app.get("/api/hojas-vida/{equipo_id}/archivo")
+def bajar_hoja_vida(equipo_id: int):
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("SELECT nombre, archivo FROM hojas_vida WHERE equipo_id=%s", (equipo_id,))
+    r = cur.fetchone(); cur.close(); conn.close()
+    if not r: raise HTTPException(404, "Sin hoja de vida")
+    return Response(bytes(r["archivo"]), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="%s"' % r["nombre"]})
 
 def init_usuarios():
     try:
@@ -1559,6 +1638,16 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
 </div>
 
 <!-- MODAL DETALLE EQUIPO -->
+<div class="modal-overlay" id="hv-overlay" style="z-index:2000;" onclick="if(event.target===this)cerrarHV()">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title"><h3 id="hv-title">Hoja de vida</h3><p id="hv-sub"></p></div>
+      <button class="modal-close" onclick="cerrarHV()">&#10005;</button>
+    </div>
+    <div class="modal-body" id="hv-body"></div>
+  </div>
+</div>
+<input type="file" id="hv-file" accept=".xlsx" style="display:none" onchange="subirHV(this)">
 <div class="modal-overlay" id="modal-overlay" onclick="closeModal(event)">
   <div class="modal">
     <div class="modal-header">
@@ -2104,9 +2193,55 @@ async function showModal_area(areaId,eqId){
   html+=`<div style="margin-top:16px;display:flex;gap:8px;">
     <button class="btn-primary" onclick="irRegistrar('${areaId}',${eqId})">📝 Registrar</button>
     <button class="btn-secondary" onclick="openEqModal(${eqId})">✏️ Editar</button>
+    <button class="btn-secondary" onclick="abrirHV(${eqId})">📄 Hoja de vida</button>
   </div>`;
   document.getElementById('modal-body').innerHTML=html;
   document.getElementById('modal-overlay').classList.add('on');
+}
+let _hvEq=0;
+function cerrarHV(){ document.getElementById('hv-overlay').classList.remove('on'); }
+function _hvLista(a){ return a&&a.length?'<ul style="margin:4px 0 0 18px;padding:0;">'+a.map(x=>'<li>'+_esc(x)+'</li>').join('')+'</ul>':'<span style="color:var(--td);">-</span>'; }
+async function abrirHV(eqId){
+  _hvEq=eqId;
+  const ses=window._ses||{}, adm=ses.rol==='admin'&&!window._sim;
+  const nom=(()=>{ try{ const e=getEquipos(currentArea).find(x=>x.id==eqId); return e?e.descripcion:''; }catch(x){ return ''; } })();
+  document.getElementById('hv-title').textContent='Hoja de vida'; document.getElementById('hv-sub').textContent=nom;
+  const b=document.getElementById('hv-body'); b.innerHTML='<div style="color:var(--td);font-size:12px;">Cargando...</div>';
+  document.getElementById('hv-overlay').classList.add('on');
+  let d={existe:false};
+  try{ const r=await fetch('/api/hojas-vida/'+eqId); if(r.ok) d=await r.json(); else if(r.status===403){ b.innerHTML='<div style="color:var(--red);font-size:12px;">No tienes permiso para ver la hoja de vida.</div>'; return; } }catch(e){ b.innerHTML='<div style="color:var(--red);font-size:12px;">Sin conexión. Intenta cuando tengas internet.</div>'; return; }
+  const sub=adm?'<button class="btn-primary" onclick="document.getElementById(&#39;hv-file&#39;).click()">'+(d.existe?'Reemplazar Excel':'Subir Excel')+'</button>':'';
+  if(!d.existe){ b.innerHTML='<div style="font-size:13px;color:var(--td);margin-bottom:14px;">Este equipo aún no tiene hoja de vida cargada.'+(adm?'':' La sube el administrador.')+'</div>'+sub; return; }
+  const x=d.datos||{}, th='padding:6px 8px;font-size:11px;color:var(--td);text-align:left;', td='padding:6px 8px;font-size:12px;border-top:1px solid var(--bd);vertical-align:top;';
+  const fila=(a,v)=>'<div style="font-size:12px;"><span style="color:var(--td);">'+a+':</span> <b style="color:var(--tb);">'+(_esc(v)||'-')+'</b></div>';
+  let h='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px 16px;margin-bottom:14px;">'
+    +fila('Máquina o equipo',x.equipo)+fila('Ubicación',x.ubicacion)+fila('Serie',x.serie)+fila('Código mtto',x.codigo_mtto)+fila('Modelo',x.modelo)+fila('Código contable',x.codigo_contable)+fila('Marca',x.marca)+fila('Centro de costo',x.centro_costo)+fila('Criticidad',x.criticidad)+'</div>';
+  const sec=(t,c)=>'<div style="margin-bottom:12px;"><div style="font-size:11px;font-weight:700;color:var(--td);text-transform:uppercase;letter-spacing:.5px;">'+t+'</div><div style="font-size:12px;color:var(--tb);">'+c+'</div></div>';
+  h+=sec('Características generales',_esc(x.generales)||'-')+sec('Características técnicas',_hvLista(x.tecnicas))+sec('Función',_esc(x.funcion)||'-')+sec('Ficha de seguridad',_hvLista(x.seguridad))+sec('Descripción mantenimiento - frecuencia',_hvLista(x.mtto_frecuencia));
+  if((x.plan||[]).length) h+='<div style="font-size:11px;font-weight:700;color:var(--td);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px;">Plan de mantenimiento preventivo</div><div style="overflow-x:auto;margin-bottom:14px;"><table style="width:100%;border-collapse:collapse;min-width:560px;"><thead><tr style="background:var(--s2);"><th style="'+th+'">Parte o sistema</th><th style="'+th+'">Actividad</th><th style="'+th+'">Frecuencia</th><th style="'+th+'">Duración</th><th style="'+th+'">Descripción</th><th style="'+th+'">Recursos</th></tr></thead><tbody>'+x.plan.map(f=>'<tr>'+f.map(v=>'<td style="'+td+'">'+_esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  h+='<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;"><button class="btn-secondary" onclick="bajarHV()">Descargar Excel original</button>'+sub+'<span style="font-size:11px;color:var(--td);">'+_esc(d.nombre)+' · '+_esc(d.subido)+'</span></div>';
+  b.innerHTML=h;
+}
+async function bajarHV(){
+  try{
+    const r=await fetch('/api/hojas-vida/'+_hvEq+'/archivo'); if(!r.ok) throw new Error('Error '+r.status);
+    const bl=await r.blob(), a=document.createElement('a'); a.href=URL.createObjectURL(bl); a.download='hoja_de_vida_'+_hvEq+'.xlsx'; document.body.appendChild(a); a.click(); a.remove();
+  }catch(e){ alert('No se pudo descargar: '+e.message); }
+}
+function subirHV(inp){
+  const f=inp.files[0]; inp.value=''; if(!f) return;
+  if(!/[.]xlsx$/i.test(f.name)){ alert('Sube un archivo Excel .xlsx'); return; }
+  if(f.size>8*1024*1024){ alert('El archivo supera 8 MB'); return; }
+  const rd=new FileReader();
+  rd.onload=async function(e){
+    try{
+      const r=await fetch('/api/hojas-vida/'+_hvEq,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nombre:f.name,base64:e.target.result})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok){ alert(typeof d.detail==='string'?d.detail:'No se pudo subir'); return; }
+      abrirHV(_hvEq);
+    }catch(x){ alert('Sin conexión. Intenta cuando tengas internet.'); }
+  };
+  rd.readAsDataURL(f);
 }
 function closeModal(e){ if(!e||e.target===document.getElementById('modal-overlay')) document.getElementById('modal-overlay').classList.remove('on'); }
 function openFotoModal(src){ document.getElementById('foto-modal-img').src=src; document.getElementById('foto-modal-overlay').classList.add('on'); }
