@@ -758,6 +758,7 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
     <div class="nav-item" onclick="goPage('equipos',this)"><span class="ico">&#9881;</span> Equipos</div>
     <div class="nav-item" onclick="goPage('calendario',this)"><span class="ico">&#128197;</span> Calendario</div>
     <div class="nav-item" onclick="goPage('registro',this)"><span class="ico">&#128221;</span> Registrar</div>
+    <div class="nav-item" onclick="goPage('glpi',this)"><span class="ico">&#128221;</span> GLPI</div>
     <div class="nav-item" onclick="goPage('actividades',this)"><span class="ico">&#128295;</span> Actividades</div>
     <div class="nav-sep"></div>
     <div class="nav-item" onclick="goPage('graficas',this)"><span class="ico">&#128200;</span> Gráficas</div>
@@ -1038,9 +1039,6 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
     <div class="page" id="page-actividades">
       <div id="act-kpis" style="display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:14px;"></div>
       <div class="filter-bar">
-        <button class="filt on" id="act-t-mtto" onclick="setActTipo(&#39;mtto&#39;)">&#128295; Mantenimiento</button>
-        <button class="filt" id="act-t-glpi" onclick="setActTipo(&#39;glpi&#39;)">&#128221; GLPI</button>
-        <span style="width:1px;height:22px;background:var(--bd);margin:0 4px;"></span>
         <button class="filt on" id="act-v-lista" onclick="setActVista('lista')">&#128203; Lista</button>
         <button class="filt" id="act-v-mes" onclick="setActVista('mes')">&#128197; Mes a mes</button>
         <select class="filt" id="act-area" onchange="actPage=1;renderActTabla()"><option value="">Todas las áreas</option></select>
@@ -1519,9 +1517,10 @@ function goPage(id,el){
   if(window._esDemo && ['areas','tecnicos','config','registro'].includes(id)) return;
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('on'));
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('on'));
+  const tit0=id; if(id==='glpi'){ actTipo='glpi'; actPage=1; actSemSel=null; id='actividades'; } else if(id==='actividades'){ actTipo='mtto'; actPage=1; actSemSel=null; }
   document.getElementById('page-'+id).classList.add('on');
   const titles={dashboard:'Dashboard',alertas:'Alertas',equipos:'Equipos',calendario:'Calendario',registro:'Registrar Intervención',graficas:'Gráficas',reportes:'Reportes',informe:'Informe',actividades:'Actividades de Mantenimiento',areas:'Áreas',tecnicos:'Técnicos',config:'Configuración'};
-  document.getElementById('page-title').textContent=titles[id]||id;
+  document.getElementById('page-title').textContent=(tit0==='glpi')?'GLPI - Solicitudes':(titles[id]||id);
   if(el) el.classList.add('on');
   if(id==='graficas') renderGraficas();
   if(id==='areas') renderAreas();
@@ -2044,12 +2043,6 @@ async function subirActs(inp){
   await renderActividades();
   alert('Actividades actualizadas: '+okN+(failN?NL+'No se pudieron guardar: '+failN:''));
 }
-function setActTipo(t){
-  actTipo=t; actPage=1; actSemSel=null;
-  document.getElementById('act-t-mtto').classList.toggle('on',t==='mtto');
-  document.getElementById('act-t-glpi').classList.toggle('on',t==='glpi');
-  renderActTabla();
-}
 function setActVista(v){
   actVista=v; actPage=1; actSemSel=null;
   document.getElementById('act-v-lista').classList.toggle('on',v==='lista');
@@ -2157,10 +2150,10 @@ function renderActTabla(){
 function openActModal(id){
   const a=id?_actCache.find(x=>x.id===id):null, g=k=>document.getElementById(k);
   g('act-modal-title').textContent=a?'Editar actividad':'Nueva actividad';
-  g('act-id').value=a?a.id:''; g('act-origen').value=a?(a.origen||'MANUAL'):'MANUAL';
+  g('act-id').value=a?a.id:''; g('act-origen').value=a?(a.origen||'MANUAL'):(actTipo==='glpi'?'GLPI':'MANUAL');
   g('act-f-fecha').value=a?a.fecha:TODAY.toISOString().split('T')[0]; g('act-f-ejec').value=a?a.fecha_ejec:'';
   g('act-f-equipo').value=a?a.equipo:''; g('act-f-actividad').value=a?a.actividad:'';
-  g('act-f-area').value=a?a.area:'BENEFICIO'; g('act-f-clas').value=a?a.clasificacion:'';
+  g('act-f-area').value=a?a.area:'BENEFICIO'; g('act-f-clas').value=a?a.clasificacion:(actTipo==='glpi'?'GLPI':'');
   g('act-f-crit').value=a?a.criticidad:''; g('act-f-rime').value=a?a.rime:'';
   g('act-f-esp').value=a?a.especialidad:''; g('act-f-resp').value=a?a.responsable:'';
   g('act-f-sup').value=a?a.supervisor:''; g('act-f-obs').value=a?a.observaciones:'';
