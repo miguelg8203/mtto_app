@@ -267,8 +267,6 @@ def quitar_lb_9():
     except Exception as ex:
         print("quitar_lb_9 error:", ex)
 
-init_db()
-
 class EquipoIn(BaseModel):
     id: int = 0
     area_id: str
@@ -354,6 +352,8 @@ def init_actividades():
         cur.close(); conn.close()
     except Exception as ex:
         print("init_actividades error:", ex)
+
+init_db()
 
 class ActividadIn(BaseModel):
     id: int = 0
