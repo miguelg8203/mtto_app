@@ -2113,7 +2113,12 @@ async function showModal_area(areaId,eqId){
 function closeModal(e){ if(!e||e.target===document.getElementById('modal-overlay')) document.getElementById('modal-overlay').classList.remove('on'); }
 function openFotoModal(src){ document.getElementById('foto-modal-img').src=src; document.getElementById('foto-modal-overlay').classList.add('on'); }
 function closeFotoModal(e){ if(!e||e.target===document.getElementById('foto-modal-overlay')) document.getElementById('foto-modal-overlay').classList.remove('on'); }
-async function irRegistrar(areaId,eqId){ closeModal(); document.getElementById('reg-area').value=areaId; await populateRegEquipos(); setTimeout(()=>document.getElementById('reg-equipo').value=eqId,80); document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('on')); goPage('registro',document.querySelectorAll('.nav-item')[4]); }
+function freqLimitada(){ const ses=window._ses||{}; return ses.rol==='user'&&nivelSec('actividades')!=='total'&&nivelSec('glpi')!=='total'; }
+function aplicarLockFreq(){
+  const l=freqLimitada(), f=document.getElementById('reg-freq'), e=document.getElementById('reg-edit-freq');
+  if(f) f.disabled=l; if(e) e.disabled=l;
+}
+async function irRegistrar(areaId,eqId,freq){ closeModal(); document.getElementById('reg-area').value=areaId; await populateRegEquipos(); setTimeout(()=>{ document.getElementById('reg-equipo').value=eqId; if(freq){ document.getElementById('reg-freq').value=freq; mostrarTareaFreq(); } },80); aplicarLockFreq(); document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('on')); goPage('registro',document.querySelectorAll('.nav-item')[4]); }
 
 async function cargarEquiposReg(){
   const aId = document.getElementById('reg-area').value || currentArea;
@@ -2141,7 +2146,7 @@ function removeFoto(i){ fotosPendientes.splice(i,1); renderFotoPreview(); }
 async function guardarRegistro(){
   const aId=document.getElementById('reg-area').value||currentArea;
   const eqId=document.getElementById('reg-equipo').value, freq=document.getElementById('reg-freq').value, fecha=document.getElementById('reg-fecha').value;
-  if(!eqId||!freq||!fecha){ alert('Completa los campos requeridos (*)'); return; }
+  if(!eqId||!freq||!fecha){ alert((freqLimitada()&&!freq)?'La frecuencia la define la actividad: registra desde Actividades con el botón 📝.':'Completa los campos requeridos (*)'); return; }
   const eq=getEquipos(aId).find(e=>e.id==eqId);
   const nuevo={id:Date.now(),equipo_id:parseInt(eqId),area_id:aId,equipo_nombre:eq?eq.descripcion.substring(0,60):'',frecuencia:freq,fecha,tecnico:document.getElementById('reg-tecnico').value,obs:document.getElementById('reg-obs').value,fotos:[...fotosPendientes]};
   try{
@@ -2500,7 +2505,7 @@ function renderActTabla(){
       +'<td style="font-size:11px;">'+_esc(a.responsable||'--')+'</td>'
       +'<td style="font-size:11px;white-space:nowrap;">'+(a.fecha_ejec?fmtDate(a.fecha_ejec):'--')+'</td>'
       +'<td><span class="status-badge '+stC[s]+'">'+stL[s]+(s==='ATRASADA'?' · '+actDiasAtraso(a)+' d':'')+'</span></td>'
-      +'<td>'+(a.origen==='PLAN'?'<button class="btn-icon" onclick="irRegistrar(&#39;'+a.area_id+'&#39;,'+a.eq_id+')" title="Registrar ejecución">📝</button>':'<button class="btn-icon" onclick="openActModal('+a.id+')" title="Editar">✏️</button>')+'</td></tr>';
+      +'<td>'+(a.origen==='PLAN'?'<button class="btn-icon" onclick="irRegistrar(&#39;'+a.area_id+'&#39;,'+a.eq_id+',&#39;'+String(a.id).split('-').pop()+'&#39;)" title="Registrar ejecución">📝</button>':'<button class="btn-icon" onclick="openActModal('+a.id+')" title="Editar">✏️</button>')+'</td></tr>';
   }).join('')||'<tr><td colspan="10" class="empty">Sin resultados</td></tr>';
   document.getElementById('act-info').textContent=rows.length+' actividades (pág '+actPage+'/'+pages+')';
   let pg='';
@@ -3095,6 +3100,7 @@ function aplicarRol(){
     const k=((n.getAttribute('onclick')||'').split("'")[1])||'';
     if(SECCIONES_APP.indexOf(k)>=0) n.style.display=(admin||nivelSec(k))?'':'none';
   });
+  aplicarLockFreq();
   const p=document.querySelector('.page.on');
   if(window._ses && p){ const k=p.id.replace('page-',''); if(!puedeVer(k)) irInicio(); }
 }
@@ -3195,7 +3201,7 @@ function editarRegistro(id){
   if(!r){ alert('Registro no encontrado'); return; }
   document.getElementById('reg-edit-id').value = id;
   document.getElementById('reg-edit-fecha').value = r.fecha;
-  document.getElementById('reg-edit-freq').value = r.frecuencia;
+  document.getElementById('reg-edit-freq').value = r.frecuencia; aplicarLockFreq();
   document.getElementById('reg-edit-tecnico').value = r.tecnico||'';
   document.getElementById('reg-edit-obs').value = r.obs||'';
   document.getElementById('reg-edit-overlay').classList.add('on');
