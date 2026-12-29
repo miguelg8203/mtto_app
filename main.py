@@ -1567,6 +1567,7 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
         <button class="filt red on" id="cal-f-vencido" onclick="calFilt('VENCIDO')">&#128308; Vencidos</button>
         <button class="filt yellow on" id="cal-f-proximo" onclick="calFilt('PROXIMO')">&#9888; Próximos</button>
         <button class="filt green on" id="cal-f-ok" onclick="calFilt('OK')">&#9989; OK</button>
+        <button class="filt" onclick="calDescargarCSV()">&#128229; Descargar CSV</button>
       </div>
       <div class="cal-header" id="cal-header"></div>
       <div class="cal-grid" id="cal-grid"></div>
@@ -2377,6 +2378,26 @@ function renderCalendar(){
     return `<div class="cal-day ${c.other?'other-month':''} ${isToday?'today':''}" onclick="${!c.other?`showCalDay(${c.day},${calMonth},${calYear})`:''}"><div class="cal-day-num">${c.day}</div>${evH}</div>`;
   }).join('');
   document.getElementById('cal-day-detail').innerHTML='';
+}
+function calDescargarCSV(){
+  const rows=[];
+  calItems().forEach(({e,ar})=>calcIntervenciones(e.intervenciones).forEach(iv=>{
+    if(!calFilters[iv.estado]||!iv.proxima_fecha) return;
+    const d=new Date(iv.proxima_fecha+'T00:00:00');
+    if(d.getFullYear()===calYear&&d.getMonth()===calMonth-1) rows.push({f:iv.proxima_fecha,ar:ar.id,cod:e.codigo||'',eq:e.descripcion,cat:e.categoria,fr:iv.frecuencia,ul:iv.ultima_fecha||'',es:iv.estado});
+  }));
+  if(!rows.length){ alert('No hay mantenimientos en este mes con los filtros activos.'); return; }
+  rows.sort((a,b)=>a.f<b.f?-1:a.f>b.f?1:(a.ar<b.ar?-1:a.ar>b.ar?1:0));
+  const NL=String.fromCharCode(10), CR=String.fromCharCode(13);
+  const q=v=>'"'+String(v==null?'':v).split(CR).join(' ').split(NL).join(' ').split('"').join('""')+'"';
+  const head=['Fecha','Area','Codigo','Equipo','Categoria','Frecuencia','Ultima intervencion','Estado','Responsable','Fecha ejecucion','Observaciones'];
+  const lines=['sep=;',head.map(q).join(';')];
+  rows.forEach(r=>lines.push([r.f,r.ar,r.cod,r.eq,r.cat,r.fr,r.ul,r.es,'','',''].map(q).join(';')));
+  const meses=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+  const blob=new Blob([String.fromCharCode(65279)+lines.join(NL)],{type:'text/csv;charset=utf-8;'});
+  const url=URL.createObjectURL(blob), l=document.createElement('a');
+  l.href=url; l.download='Mantenimientos_'+meses[calMonth-1]+'_'+calYear+'.csv';
+  document.body.appendChild(l); l.click(); document.body.removeChild(l); setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function showCalDay(day,month,year){
   const items=[]; calItems().forEach(({e,ar})=>calcIntervenciones(e.intervenciones).forEach(iv=>{
