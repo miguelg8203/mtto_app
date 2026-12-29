@@ -1211,6 +1211,7 @@ tr:hover td{background:rgba(255,255,255,.02);}
 .ce-red{background:rgba(239,68,68,.2);color:var(--red);}
 .ce-yellow{background:rgba(245,158,11,.2);color:var(--yellow);}
 .ce-green{background:rgba(16,185,129,.2);color:var(--green);}
+.ce-proy{background:rgba(148,163,184,.18);color:var(--text2,#94a3b8);}
 .cal-nav{display:flex;align-items:center;gap:12px;margin-bottom:16px;}
 .cal-nav h3{font-size:15px;font-weight:600;color:var(--tb);flex:1;text-align:center;}
 .cal-nav button{background:var(--s2);border:1px solid var(--bd);color:var(--t);padding:5px 12px;border-radius:6px;cursor:pointer;font-family:var(--f);}
@@ -2344,6 +2345,20 @@ function renderEquipos(){
 function calFilt(f){ calFilters[f]=!calFilters[f]; document.getElementById('cal-f-'+f.toLowerCase()).classList.toggle('on',calFilters[f]); renderCalendar(); }
 function calPrev(){ calMonth--; if(calMonth<1){calMonth=12;calYear--;} renderCalendar(); }
 function calNext(){ calMonth++; if(calMonth>12){calMonth=1;calYear++;} renderCalendar(); }
+function calOcurr(e){
+  const out=[], lim=new Date(2029,0,1);
+  calcIntervenciones(e.intervenciones).forEach(iv=>{
+    if(!iv.proxima_fecha) return;
+    out.push({iv,f:iv.proxima_fecha,estado:iv.estado,proy:false});
+    const ciclo=iv.dias_ciclo||30; let d=new Date(iv.proxima_fecha+'T00:00:00');
+    for(let k=0;k<400;k++){
+      d=new Date(d); d.setDate(d.getDate()+ciclo); if(d>=lim) break; if(d<TODAY) continue;
+      const dias=Math.round((d-TODAY)/(864e5));
+      out.push({iv,f:d.toISOString().split('T')[0],estado:dias<=30?'PROXIMO':'OK',proy:true});
+    }
+  });
+  return out;
+}
 let _calCargando=false;
 function calItems(){
   const out=[]; getAreas().forEach(a=>{ getEquipos(a.id).forEach(e=>out.push({e,ar:a})); }); return out;
@@ -2357,12 +2372,12 @@ function renderCalendar(){
   const months=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
   document.getElementById('cal-title').textContent=`${months[calMonth-1]} ${calYear}`;
   const events={};
-  calItems().forEach(({e})=>calcIntervenciones(e.intervenciones).forEach(iv=>{
-    if(!calFilters[iv.estado]||!iv.proxima_fecha) return;
-    const d=new Date(iv.proxima_fecha+'T00:00:00');
+  calItems().forEach(({e})=>calOcurr(e).forEach(o=>{
+    if(!calFilters[o.estado]) return;
+    const d=new Date(o.f+'T00:00:00');
     if(d.getFullYear()===calYear&&d.getMonth()===calMonth-1){
-      const k=d.getDate(); if(!events[k]) events[k]={VENCIDO:[],PROXIMO:[],OK:[]};
-      events[k][iv.estado].push({eq:e,iv});
+      const k=d.getDate(); if(!events[k]) events[k]={VENCIDO:[],PROXIMO:[],OK:[],PROY:[]};
+      (o.proy?events[k].PROY:events[k][o.estado]).push({eq:e,iv:o.iv});
     }
   }));
   document.getElementById('cal-header').innerHTML=['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'].map(d=>`<div class="cal-day-name">${d}</div>`).join('');
@@ -2373,7 +2388,7 @@ function renderCalendar(){
   while(cells.length%7!==0) cells.push({day:cells.length-dIM-firstDay+1,other:true});
   document.getElementById('cal-grid').innerHTML=cells.map(c=>{
     const ev=!c.other&&events[c.day]; let evH='';
-    if(ev){ if(ev.VENCIDO.length) evH+=`<div class="cal-event ce-red">🔴 ${ev.VENCIDO.length}</div>`; if(ev.PROXIMO.length) evH+=`<div class="cal-event ce-yellow">⚠ ${ev.PROXIMO.length}</div>`; if(ev.OK.length) evH+=`<div class="cal-event ce-green">✅ ${ev.OK.length}</div>`; }
+    if(ev){ if(ev.VENCIDO.length) evH+=`<div class="cal-event ce-red">🔴 ${ev.VENCIDO.length}</div>`; if(ev.PROXIMO.length) evH+=`<div class="cal-event ce-yellow">⚠ ${ev.PROXIMO.length}</div>`; if(ev.OK.length) evH+=`<div class="cal-event ce-green">✅ ${ev.OK.length}</div>`; if(ev.PROY.length) evH+=`<div class="cal-event ce-proy">↻ ${ev.PROY.length}</div>`; }
     const isToday=c.day===TODAY.getDate()&&calMonth===(TODAY.getMonth()+1)&&calYear===TODAY.getFullYear()&&!c.other;
     return `<div class="cal-day ${c.other?'other-month':''} ${isToday?'today':''}" onclick="${!c.other?`showCalDay(${c.day},${calMonth},${calYear})`:''}"><div class="cal-day-num">${c.day}</div>${evH}</div>`;
   }).join('');
@@ -2381,10 +2396,10 @@ function renderCalendar(){
 }
 function calDescargarCSV(){
   const rows=[];
-  calItems().forEach(({e,ar})=>calcIntervenciones(e.intervenciones).forEach(iv=>{
-    if(!calFilters[iv.estado]||!iv.proxima_fecha) return;
-    const d=new Date(iv.proxima_fecha+'T00:00:00');
-    if(d.getFullYear()===calYear&&d.getMonth()===calMonth-1) rows.push({f:iv.proxima_fecha,ar:ar.id,cod:e.codigo||'',eq:e.descripcion,cat:e.categoria,fr:iv.frecuencia,ul:iv.ultima_fecha||'',es:iv.estado});
+  calItems().forEach(({e,ar})=>calOcurr(e).forEach(o=>{
+    if(!calFilters[o.estado]) return;
+    const d=new Date(o.f+'T00:00:00');
+    if(d.getFullYear()===calYear&&d.getMonth()===calMonth-1) rows.push({f:o.f,ar:ar.id,cod:e.codigo||'',eq:e.descripcion,cat:e.categoria,fr:o.iv.frecuencia,ul:o.proy?'':(o.iv.ultima_fecha||''),es:o.proy?'PROYECTADO':o.estado});
   }));
   if(!rows.length){ alert('No hay mantenimientos en este mes con los filtros activos.'); return; }
   rows.sort((a,b)=>a.f<b.f?-1:a.f>b.f?1:(a.ar<b.ar?-1:a.ar>b.ar?1:0));
@@ -2400,16 +2415,16 @@ function calDescargarCSV(){
   document.body.appendChild(l); l.click(); document.body.removeChild(l); setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function showCalDay(day,month,year){
-  const items=[]; calItems().forEach(({e,ar})=>calcIntervenciones(e.intervenciones).forEach(iv=>{
-    if(!iv.proxima_fecha) return; const d=new Date(iv.proxima_fecha+'T00:00:00');
-    if(d.getDate()===day&&d.getMonth()===month-1&&d.getFullYear()===year&&calFilters[iv.estado]) items.push({eq:e,iv,ar});
+  const items=[]; calItems().forEach(({e,ar})=>calOcurr(e).forEach(o=>{
+    const d=new Date(o.f+'T00:00:00');
+    if(d.getDate()===day&&d.getMonth()===month-1&&d.getFullYear()===year&&calFilters[o.estado]) items.push({eq:e,iv:{...o.iv,estado:o.estado,proy:o.proy},ar});
   }));
   if(!items.length) return;
   const ms=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
   document.getElementById('cal-day-detail').innerHTML=`<div class="section-title">📅 ${day} ${ms[month-1]} ${year} — ${items.length} intervención${items.length>1?'es':''}</div>
   <div class="alert-list">${items.map(({eq,iv,ar})=>`<div class="alert-card ${iv.estado==='PROXIMO'?'yellow':iv.estado==='OK'?'green':''}" onclick="showModal_area('${ar.id}',${eq.id})">
-    <div class="alert-header"><span class="cat-badge cat-${eq.categoria.toLowerCase()}">${eq.categoria}</span><div class="alert-title"><b>${ar.icono||''} ${ar.id}</b> · ${eq.descripcion.substring(0,52)}</div><span class="status-badge st-${iv.estado.toLowerCase()}">${iv.estado}</span></div>
-    <div class="alert-meta"><span>⏱ ${iv.frecuencia}</span><span>📅 ${fmtDate(iv.ultima_fecha)}</span></div></div>`).join('')}</div>`;
+    <div class="alert-header"><span class="cat-badge cat-${eq.categoria.toLowerCase()}">${eq.categoria}</span><div class="alert-title"><b>${ar.icono||''} ${ar.id}</b> · ${eq.descripcion.substring(0,52)}</div><span class="status-badge st-${iv.estado.toLowerCase()}">${iv.proy?'↻ PROYECTADO':iv.estado}</span></div>
+    <div class="alert-meta"><span>⏱ ${iv.frecuencia}</span>${iv.proy?'':`<span>📅 ${fmtDate(iv.ultima_fecha)}</span>`}</div></div>`).join('')}</div>`;
 }
 
 async function showModal_area(areaId,eqId){
