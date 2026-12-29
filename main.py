@@ -60,6 +60,7 @@ def init_db():
         migrar_log_excel()
         migrar_log_fechas()
         migrar_lb_fechas_pedido()
+        migrar_lb_fix_despernancador()
         migrar_lb_excel()
         quitar_lb_9()
         init_actividades()
@@ -414,6 +415,28 @@ def migrar_lb_fechas_pedido():
         conn.commit(); cur.close(); conn.close()
     except Exception as ex:
         print("migrar_lb_fechas_pedido error:", ex)
+
+def migrar_lb_fix_despernancador():
+    nombre = "lb_fix_despernancador_2026_12_29"
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("CREATE TABLE IF NOT EXISTS migraciones (nombre TEXT PRIMARY KEY)")
+        cur.execute("SELECT 1 FROM migraciones WHERE nombre=%s", (nombre,))
+        if cur.fetchone():
+            cur.close(); conn.close(); return
+        cur.execute("SELECT id,descripcion,intervenciones FROM equipos WHERE area_id='LB' AND (descripcion LIKE 'DESPERNANCADOR%' OR descripcion LIKE 'DESCORNADORA JARVIS%')")
+        for q in cur.fetchall():
+            ivs = q["intervenciones"] if isinstance(q["intervenciones"], list) else json.loads(q["intervenciones"] or "[]")
+            if q["descripcion"].startswith("DESCORNADORA"):
+                ivs = [i for i in ivs if not (i.get("frecuencia") == "TRIMESTRAL" and i.get("ultima_fecha") == "2026-10-22")]
+            else:
+                for i in ivs:
+                    if i.get("frecuencia") == "TRIMESTRAL": i["ultima_fecha"] = "2026-10-22"
+            cur.execute("UPDATE equipos SET intervenciones=%s WHERE id=%s", (json.dumps(ivs), q["id"]))
+        cur.execute("INSERT INTO migraciones (nombre) VALUES (%s)", (nombre,))
+        conn.commit(); cur.close(); conn.close()
+    except Exception as ex:
+        print("migrar_lb_fix_despernancador error:", ex)
 
 LB_QUITAR_9 = ['BASCULA DE PLATAFORMA SUBPRODUCTOS', 'BOMBA AUTOCEBANTE TANQUE FISICO QUIMICO', 'BOMBA AZUL 01 DE LA CONDENSADORA GRANDE', 'BASCULA MUELLE 2 DE CANALES', 'MUELLE 6 DE CANALES', 'BOMBA DE CAPTCION DE 15 HP', 'BOMBA DE CAPTACION DE 25 HP', 'MOTORREDUCTOR DEL CEPILLO DEL TAMIZ ROTATIVO', 'BOMBA DE CLORACION PTAP']
 
