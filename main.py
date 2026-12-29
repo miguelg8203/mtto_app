@@ -2289,11 +2289,20 @@ function renderEquipos(){
 function calFilt(f){ calFilters[f]=!calFilters[f]; document.getElementById('cal-f-'+f.toLowerCase()).classList.toggle('on',calFilters[f]); renderCalendar(); }
 function calPrev(){ calMonth--; if(calMonth<1){calMonth=12;calYear--;} renderCalendar(); }
 function calNext(){ calMonth++; if(calMonth>12){calMonth=1;calYear++;} renderCalendar(); }
+let _calCargando=false;
+function calItems(){
+  const out=[]; getAreas().forEach(a=>{ getEquipos(a.id).forEach(e=>out.push({e,ar:a})); }); return out;
+}
+function calCargarAreas(){
+  if(_calCargando) return; const faltan=getAreas().filter(a=>!_equiposCache[a.id]); if(!faltan.length) return;
+  _calCargando=true; Promise.all(faltan.map(a=>fetchEquipos(a.id))).then(()=>{ _calCargando=false; renderCalendar(); }).catch(()=>{ _calCargando=false; });
+}
 function renderCalendar(){
+  calCargarAreas();
   const months=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
   document.getElementById('cal-title').textContent=`${months[calMonth-1]} ${calYear}`;
   const events={};
-  DATA.forEach(e=>calcIntervenciones(e.intervenciones).forEach(iv=>{
+  calItems().forEach(({e})=>calcIntervenciones(e.intervenciones).forEach(iv=>{
     if(!calFilters[iv.estado]||!iv.proxima_fecha) return;
     const d=new Date(iv.proxima_fecha+'T00:00:00');
     if(d.getFullYear()===calYear&&d.getMonth()===calMonth-1){
@@ -2316,15 +2325,15 @@ function renderCalendar(){
   document.getElementById('cal-day-detail').innerHTML='';
 }
 function showCalDay(day,month,year){
-  const items=[]; DATA.forEach(e=>calcIntervenciones(e.intervenciones).forEach(iv=>{
+  const items=[]; calItems().forEach(({e,ar})=>calcIntervenciones(e.intervenciones).forEach(iv=>{
     if(!iv.proxima_fecha) return; const d=new Date(iv.proxima_fecha+'T00:00:00');
-    if(d.getDate()===day&&d.getMonth()===month-1&&d.getFullYear()===year&&calFilters[iv.estado]) items.push({eq:e,iv});
+    if(d.getDate()===day&&d.getMonth()===month-1&&d.getFullYear()===year&&calFilters[iv.estado]) items.push({eq:e,iv,ar});
   }));
   if(!items.length) return;
   const ms=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
   document.getElementById('cal-day-detail').innerHTML=`<div class="section-title">📅 ${day} ${ms[month-1]} ${year} — ${items.length} intervención${items.length>1?'es':''}</div>
-  <div class="alert-list">${items.map(({eq,iv})=>`<div class="alert-card ${iv.estado==='PROXIMO'?'yellow':iv.estado==='OK'?'green':''}" onclick="showModal_area('${currentArea}',${eq.id})">
-    <div class="alert-header"><span class="cat-badge cat-${eq.categoria.toLowerCase()}">${eq.categoria}</span><div class="alert-title">${eq.descripcion.substring(0,58)}</div><span class="status-badge st-${iv.estado.toLowerCase()}">${iv.estado}</span></div>
+  <div class="alert-list">${items.map(({eq,iv,ar})=>`<div class="alert-card ${iv.estado==='PROXIMO'?'yellow':iv.estado==='OK'?'green':''}" onclick="showModal_area('${ar.id}',${eq.id})">
+    <div class="alert-header"><span class="cat-badge cat-${eq.categoria.toLowerCase()}">${eq.categoria}</span><div class="alert-title"><b>${ar.icono||''} ${ar.id}</b> · ${eq.descripcion.substring(0,52)}</div><span class="status-badge st-${iv.estado.toLowerCase()}">${iv.estado}</span></div>
     <div class="alert-meta"><span>⏱ ${iv.frecuencia}</span><span>📅 ${fmtDate(iv.ultima_fecha)}</span></div></div>`).join('')}</div>`;
 }
 
