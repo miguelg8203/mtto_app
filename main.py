@@ -73,6 +73,7 @@ def init_db():
         init_actividades()
         seed_tecnicos_actividades()
         init_hojas()
+        migrar_hojas_drive()
         init_usuarios()
     except Exception as e:
         print("DB init error:", e)
@@ -607,6 +608,75 @@ def migrar_codificacion():
         print("migrar_codificacion: %d cambiados, %d saltados" % (ok, saltados))
     except Exception as e:
         print("migrar_codificacion error:", e)
+
+
+PLAN_DIAS = {"MENSUAL": 30, "BIMENSUAL": 60, "TRIMESTRAL": 90, "CUATRIMESTRAL": 120, "SEMESTRAL": 180, "ANUAL": 365, "BIANUAL": 730}
+
+def _frec_hoja(txt):
+    f = (txt or "").strip().lower()
+    for pref, v in (("bimens", "BIMENSUAL"), ("bimest", "BIMENSUAL"), ("mensual", "MENSUAL"), ("trimen", "TRIMESTRAL"), ("trimes", "TRIMESTRAL"),
+                    ("cuatrim", "CUATRIMESTRAL"), ("semestr", "SEMESTRAL"), ("bianual", "BIANUAL"), ("cada 2 a", "BIANUAL"), ("anual", "ANUAL")):
+        if f.startswith(pref): return v
+    return None
+
+def _fecha_enero(n, dias):
+    """Fecha de ultima ejecucion tal que la proxima caiga en dias habiles de enero 2027, repartida."""
+    import datetime
+    d = datetime.date(2027, 1, 4); k = n % 20
+    while k > 0:
+        d += datetime.timedelta(days=1)
+        if d.weekday() < 5: k -= 1
+    return (d - datetime.timedelta(days=dias)).isoformat()
+
+def migrar_hojas_drive():
+    """Carga las hojas de vida del Drive (ficha + plan) y ajusta las frecuencias del calendario a ellas. Respalda lo que cambia."""
+    nombre = "hojas_drive_2026_12_30"
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("CREATE TABLE IF NOT EXISTS migraciones (nombre TEXT PRIMARY KEY)")
+        cur.execute("SELECT 1 FROM migraciones WHERE nombre=%s", (nombre,))
+        if cur.fetchone():
+            cur.close(); conn.close(); return
+        cur.execute("CREATE TABLE IF NOT EXISTS intervenciones_respaldo (equipo_id BIGINT, codigo TEXT, intervenciones JSONB, motivo TEXT, fecha TEXT)")
+        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "planes_data.json")
+        with open(ruta, encoding="utf-8") as fh: items = json.load(fh)
+        cargadas = 0; sin_equipo = 0; freq_add = 0; freq_quitadas = 0; n = 0
+        for it in items:
+            cur.execute("SELECT id, codigo, intervenciones FROM equipos WHERE codigo=%s", (it["codigo"],))
+            q = cur.fetchone()
+            if not q: sin_equipo += 1; continue
+            datos = it["datos"]
+            cur.execute("SELECT datos FROM hojas_vida WHERE equipo_id=%s", (q["id"],))
+            hv = cur.fetchone()
+            if not hv:
+                cur.execute("INSERT INTO hojas_vida (equipo_id, datos, subido) VALUES (%s,%s,%s)", (q["id"], json.dumps(datos), time.strftime("%Y-%m-%d %H:%M")))
+                cargadas += 1
+            elif not hv["datos"] or not (hv["datos"] or {}).get("plan"):
+                cur.execute("UPDATE hojas_vida SET datos=%s WHERE equipo_id=%s", (json.dumps(datos), q["id"]))
+                cargadas += 1
+            frs = []
+            for fila in datos.get("plan", []):
+                f = _frec_hoja(fila[2] if len(fila) > 2 else "")
+                if f and f not in frs: frs.append(f)
+            if not frs: continue
+            ivs = q["intervenciones"] if isinstance(q["intervenciones"], list) else json.loads(q["intervenciones"] or "[]")
+            actuales = {i.get("frecuencia") for i in ivs}
+            if actuales == set(frs): continue
+            cur.execute("INSERT INTO intervenciones_respaldo (equipo_id, codigo, intervenciones, motivo, fecha) VALUES (%s,%s,%s,%s,%s)",
+                        (q["id"], q["codigo"], json.dumps(ivs), "ajuste a hoja de vida", time.strftime("%Y-%m-%d %H:%M")))
+            nuevas = []
+            for i in ivs:
+                if i.get("frecuencia") in frs: nuevas.append(i)
+                else: freq_quitadas += 1
+            for f in frs:
+                if f not in {i.get("frecuencia") for i in nuevas}:
+                    nuevas.append({"frecuencia": f, "dias_ciclo": PLAN_DIAS[f], "ultima_fecha": _fecha_enero(n, PLAN_DIAS[f])}); freq_add += 1; n += 1
+            cur.execute("UPDATE equipos SET intervenciones=%s WHERE id=%s", (json.dumps(nuevas), q["id"]))
+        cur.execute("INSERT INTO migraciones (nombre) VALUES (%s)", (nombre,))
+        conn.commit(); cur.close(); conn.close()
+        print("migrar_hojas_drive: hojas %d, sin equipo %d, frecuencias agregadas %d, quitadas %d" % (cargadas, sin_equipo, freq_add, freq_quitadas))
+    except Exception as e:
+        print("migrar_hojas_drive error:", e)
 
 LB_QUITAR_9 = ['BASCULA DE PLATAFORMA SUBPRODUCTOS', 'BOMBA AUTOCEBANTE TANQUE FISICO QUIMICO', 'BOMBA AZUL 01 DE LA CONDENSADORA GRANDE', 'BASCULA MUELLE 2 DE CANALES', 'MUELLE 6 DE CANALES', 'BOMBA DE CAPTCION DE 15 HP', 'BOMBA DE CAPTACION DE 25 HP', 'MOTORREDUCTOR DEL CEPILLO DEL TAMIZ ROTATIVO', 'BOMBA DE CLORACION PTAP']
 
