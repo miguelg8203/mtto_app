@@ -899,6 +899,7 @@ def regla(m, p, info):
     if p.startswith("/api/hojas-vida"):
         if m == "GET": return tiene(info, ["equipos"], "ver")
         return m == "POST" and p.endswith("/datos") and tiene(info, ["equipos"], "editar")
+    if p.startswith("/api/repuestos") and m == "POST": return tiene(info, ["equipos"], "editar")
     if m == "GET":
         if p.startswith("/api/actividades"): return tiene(info, ["actividades", "glpi", "informe"], "ver")
         return bool(info["permisos"])
@@ -1211,6 +1212,25 @@ def ver_repuestos(equipo_id: int):
         return {"items": (r["items"] if r else []) or []}
     except Exception:
         return {"items": []}
+
+@app.post("/api/repuestos/{equipo_id}")
+async def guardar_repuestos(equipo_id: int, request: Request):
+    try: d = await request.json()
+    except Exception: raise HTTPException(400, "Datos no válidos")
+    items = []
+    for x in (d.get("items") if isinstance(d.get("items"), list) else [])[:300]:
+        if not isinstance(x, dict): continue
+        it = {k: _lim(x.get(k), 600 if k == "detalle" else 200) for k in ("repuesto", "ingles", "codigo", "codigo_colbeef", "cantidad", "unidad", "grupo", "detalle")}
+        it = {k: v for k, v in it.items() if v}
+        if it.get("repuesto"): items.append(it)
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("CREATE TABLE IF NOT EXISTS repuestos_equipo (equipo_id BIGINT PRIMARY KEY, items JSONB)")
+    if items:
+        cur.execute("INSERT INTO repuestos_equipo (equipo_id, items) VALUES (%s,%s) ON CONFLICT (equipo_id) DO UPDATE SET items=EXCLUDED.items", (equipo_id, json.dumps(items)))
+    else:
+        cur.execute("DELETE FROM repuestos_equipo WHERE equipo_id=%s", (equipo_id,))
+    conn.commit(); cur.close(); conn.close()
+    return {"ok": True, "items": items}
 
 @app.get("/api/hojas-vida/{equipo_id}/archivo")
 def bajar_hoja_vida(equipo_id: int):
@@ -2748,22 +2768,55 @@ function _hvLista(a){ return a&&a.length?'<ul style="margin:4px 0 0 18px;padding
 function _hvAdmin(){ const s=window._ses||{}; return s.rol==='admin'; }
 function _hvPuedeEditar(){ const s=window._ses||{}; return s.rol==='admin'||nivelSec('equipos')==='editar'||nivelSec('equipos')==='total'; }
 function _hvEquipo(){ try{ return getEquipos(currentArea).find(x=>x.id==_hvEq)||null; }catch(e){ return null; } }
+var _hvRep=[];
 async function _hvRepuestos(eqId){
   try{
     const r=await fetch('/api/repuestos/'+eqId); if(!r.ok) return;
-    const d=await r.json(), it=d.items||[]; if(!it.length||_hvEq!==eqId) return;
-    const b=document.getElementById('hv-body'); if(!b) return;
-    const th='padding:6px 8px;font-size:11px;color:var(--td);text-align:left;', td='padding:6px 8px;font-size:12px;border-top:1px solid var(--bd);vertical-align:top;';
-    const grupos=[]; it.forEach(x=>{ const g=x.grupo||''; let o=grupos.find(y=>y.g===g); if(!o){ o={g:g,l:[]}; grupos.push(o); } o.l.push(x); });
-    let h='<div style="font-size:11px;font-weight:700;color:var(--td);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 6px;">Repuestos ('+it.length+')</div>';
-    grupos.forEach(o=>{
-      if(o.g) h+='<div style="font-size:12px;font-weight:600;color:var(--tb);margin:8px 0 4px;">'+_esc(o.g)+'</div>';
-      h+='<div style="overflow-x:auto;margin-bottom:8px;"><table style="width:100%;border-collapse:collapse;min-width:520px;"><thead><tr style="background:var(--s3);"><th style="'+th+'">Repuesto</th><th style="'+th+'">Inglés</th><th style="'+th+'">Código</th><th style="'+th+'">Cód. Colbeef</th><th style="'+th+'">Cant.</th></tr></thead><tbody>'
-        +o.l.map(x=>'<tr><td style="'+td+'">'+_esc(x.repuesto)+(x.detalle?'<div style="color:var(--td);margin-top:3px;">'+_esc(x.detalle)+'</div>':'')+'</td><td style="'+td+'">'+_esc(x.ingles||'')+'</td><td style="'+td+'">'+_esc(x.codigo||'')+'</td><td style="'+td+'">'+_esc(x.codigo_colbeef||'')+'</td><td style="'+td+'">'+_esc((x.cantidad||'')+(x.unidad?' '+x.unidad:''))+'</td></tr>').join('')
-        +'</tbody></table></div>';
-    });
-    b.insertAdjacentHTML('beforeend',h);
+    const d=await r.json(); if(_hvEq!==eqId) return;
+    _hvRep=d.items||[]; _hvRepPintar(false);
   }catch(e){}
+}
+function _hvRepPintar(edit){
+  const b=document.getElementById('hv-body'); if(!b) return;
+  let box=document.getElementById('hv-rep'); if(!box){ box=document.createElement('div'); box.id='hv-rep'; b.appendChild(box); }
+  const it=_hvRep, puede=_hvPuedeEditar();
+  const cab=(t,btn)=>'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:16px 0 6px;"><div style="font-size:11px;font-weight:700;color:var(--td);text-transform:uppercase;letter-spacing:.5px;">'+t+'</div>'+(btn||'')+'</div>';
+  if(edit){
+    const campos=[['repuesto','Repuesto'],['ingles','Inglés'],['codigo','Código'],['codigo_colbeef','Cód. Colbeef'],['cantidad','Cant.'],['unidad','Unidad'],['grupo','Grupo / componente'],['detalle','Detalle']];
+    let h=cab('Editar repuestos','')+'<div id="hvr-lista"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn-secondary" onclick="_hvRepAgregar()">+ Agregar repuesto</button><button class="btn-primary" onclick="_hvRepGuardar()">Guardar repuestos</button><button class="btn-secondary" onclick="_hvRepPintar(false)">Cancelar</button></div><div id="hvr-msg" style="font-size:12px;color:var(--red);margin-top:6px;"></div>';
+    box.innerHTML=h; box._campos=campos;
+    const lista=document.getElementById('hvr-lista'); lista.innerHTML=''; (it.length?it:[{}]).forEach(x=>_hvRepFila(x));
+    return;
+  }
+  const btn=puede?'<button class="btn-secondary" onclick="_hvRepPintar(true)">'+(it.length?'Editar repuestos':'Agregar repuestos')+'</button>':'';
+  if(!it.length){ box.innerHTML=puede?cab('Repuestos',btn)+'<div style="font-size:12px;color:var(--td);">Este equipo aún no tiene repuestos cargados.</div>':''; return; }
+  const th='padding:6px 8px;font-size:11px;color:var(--td);text-align:left;', td='padding:6px 8px;font-size:12px;border-top:1px solid var(--bd);vertical-align:top;';
+  const grupos=[]; it.forEach(x=>{ const g=x.grupo||''; let o=grupos.find(y=>y.g===g); if(!o){ o={g:g,l:[]}; grupos.push(o); } o.l.push(x); });
+  let h=cab('Repuestos ('+it.length+')',btn);
+  grupos.forEach(o=>{
+    if(o.g) h+='<div style="font-size:12px;font-weight:600;color:var(--tb);margin:8px 0 4px;">'+_esc(o.g)+'</div>';
+    h+='<div style="overflow-x:auto;margin-bottom:8px;"><table style="width:100%;border-collapse:collapse;min-width:520px;"><thead><tr style="background:var(--s3);"><th style="'+th+'">Repuesto</th><th style="'+th+'">Inglés</th><th style="'+th+'">Código</th><th style="'+th+'">Cód. Colbeef</th><th style="'+th+'">Cant.</th></tr></thead><tbody>'
+      +o.l.map(x=>'<tr><td style="'+td+'">'+_esc(x.repuesto)+(x.detalle?'<div style="color:var(--td);margin-top:3px;">'+_esc(x.detalle)+'</div>':'')+'</td><td style="'+td+'">'+_esc(x.ingles||'')+'</td><td style="'+td+'">'+_esc(x.codigo||'')+'</td><td style="'+td+'">'+_esc(x.codigo_colbeef||'')+'</td><td style="'+td+'">'+_esc((x.cantidad||'')+(x.unidad?' '+x.unidad:''))+'</td></tr>').join('')
+      +'</tbody></table></div>';
+  });
+  box.innerHTML=h;
+}
+function _hvRepFila(x){
+  const lista=document.getElementById('hvr-lista'); if(!lista) return;
+  const campos=document.getElementById('hv-rep')._campos;
+  const d=document.createElement('div'); d.className='hvr-row'; d.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;padding:8px;margin-bottom:6px;background:var(--s3);border-radius:6px;position:relative;';
+  d.innerHTML=campos.map(c=>'<input type="text" class="form-control" data-k="'+c[0]+'" placeholder="'+c[1]+'" value="'+_escA(x[c[0]]||'')+'">').join('')+'<button class="btn-secondary" style="padding:4px 8px;" onclick="this.parentNode.remove()">Quitar</button>';
+  lista.appendChild(d);
+}
+function _hvRepAgregar(){ _hvRepFila({}); }
+async function _hvRepGuardar(){
+  const items=[...document.querySelectorAll('#hvr-lista .hvr-row')].map(r=>{ const o={}; r.querySelectorAll('input').forEach(i=>{ const v=i.value.trim(); if(v) o[i.dataset.k]=v; }); return o; }).filter(o=>o.repuesto);
+  const m=document.getElementById('hvr-msg');
+  try{
+    const r=await fetch('/api/repuestos/'+_hvEq,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:items})});
+    if(!r.ok){ m.textContent=r.status===403?'No tienes permiso para editar repuestos.':'No se pudo guardar. Intenta de nuevo.'; return; }
+    _hvRep=items; _hvRepPintar(false);
+  }catch(e){ m.textContent='Sin conexión. Intenta cuando tengas señal.'; }
 }
 async function abrirHV(eqId){
   _hvEq=eqId; _hvFoto=undefined;
