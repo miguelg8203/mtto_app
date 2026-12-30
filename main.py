@@ -53,6 +53,7 @@ def init_db():
                 intervenciones JSONB DEFAULT '[]'
             )
         """)
+        cur.execute("ALTER TABLE equipos ADD COLUMN IF NOT EXISTS planta TEXT")
         conn.commit(); cur.close(); conn.close()
         seed_equipos_lb()
         seed_equipos_extra()
@@ -64,6 +65,7 @@ def init_db():
         quitar_transformador_ptap()
         migrar_amb_excel()
         migrar_co_serv()
+        migrar_amb_planta()
         migrar_lb_excel()
         quitar_lb_9()
         init_actividades()
@@ -513,6 +515,23 @@ def migrar_co_serv():
         conn.commit(); cur.close(); conn.close()
     except Exception as ex:
         print("migrar_co_serv error:", ex)
+
+AMB_PTAP = ['ELECTROBOMBA CENTRIFUGA CAPTACION TITULAR - 15HP', 'ELECTROBOMBA CENTRIFUGA CLORO - sin datos', 'ELECTROBOMBA CENTRIFUGA DESARENADOR TITULAR - 25Hp', 'ELECTROBOMBA CENTRIFUGA PLANTA # 1 - 7.5HP', 'ELECTROBOMBA CENTRIFUGA PLANTA # 2 - 7.5HP', 'ELECTROBOMBA SUMERGIBLE [AP-BSL-02]', 'BASCULA PTAP TRUMAX 100 KL [AP-BAS-01] 8010-00294', 'TABLERO DE POTENCIA DESARENADOR 70*50*20 10 AMP, 440 -220 VOL [DES-TPD-01]', 'PLANTA DE EMERGENCIA PTAP PERKINS 75 KVA [AP-PDE-01] 8010-00099', 'BOMBA DOSIFICADORA CONCEPT PLUS [AP-DOS -01]', 'BOMBA DOSIFICADORA CONCEPT PLUS [AP-DOS -02]', 'ELECTROBOMBA CENTRIFUGA CAPTACION CONTINGENCIA - 25Hp -', 'ELECTROBOMBA CENTRIFUGA CONTINGENCIA - 7.5 HP', 'ELECTROBOMBA CENTRIFUGA DESARENADOR CONTINGENCIA - 25Hp', 'FILTRO 1 - [AP-FLT-01]', 'FILTRO 2 - [AP-FLT-02]', 'FILTRO 3 - [AP-FLT-03]', 'FILTRO 4 - [AP-FLT-04]', 'FILTRO 5 - [AP-FLT-05]', 'FILTRO 6 -[AP-FLT-06]', 'COMPRESOR DE PISTON HANSHIN 60 PSI [AP-CDP-02]']
+
+def migrar_amb_planta():
+    nombre = "amb_planta_2026_12_30"
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("CREATE TABLE IF NOT EXISTS migraciones (nombre TEXT PRIMARY KEY)")
+        cur.execute("SELECT 1 FROM migraciones WHERE nombre=%s", (nombre,))
+        if cur.fetchone():
+            cur.close(); conn.close(); return
+        cur.execute("UPDATE equipos SET planta='PTAR' WHERE area_id='AMB'")
+        cur.execute("UPDATE equipos SET planta='PTAP' WHERE area_id='AMB' AND descripcion = ANY(%s)", (AMB_PTAP,))
+        cur.execute("INSERT INTO migraciones (nombre) VALUES (%s)", (nombre,))
+        conn.commit(); cur.close(); conn.close()
+    except Exception as ex:
+        print("migrar_amb_planta error:", ex)
 
 LB_QUITAR_9 = ['BASCULA DE PLATAFORMA SUBPRODUCTOS', 'BOMBA AUTOCEBANTE TANQUE FISICO QUIMICO', 'BOMBA AZUL 01 DE LA CONDENSADORA GRANDE', 'BASCULA MUELLE 2 DE CANALES', 'MUELLE 6 DE CANALES', 'BOMBA DE CAPTCION DE 15 HP', 'BOMBA DE CAPTACION DE 25 HP', 'MOTORREDUCTOR DEL CEPILLO DEL TAMIZ ROTATIVO', 'BOMBA DE CLORACION PTAP']
 
@@ -1596,6 +1615,7 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
         <button class="filt red" onclick="filtEq('ALTO',this)">&#128308; Alto</button>
         <button class="filt yellow" onclick="filtEq('MEDIO',this)">&#9888; Medio</button>
         <button class="filt green" onclick="filtEq('BAJO',this)">&#9989; Bajo</button>
+        <select class="filt" id="eq-planta" style="display:none" onchange="eqPage=1;renderEquipos()"><option value="">PTAP y PTAR</option><option value="PTAP">PTAP</option><option value="PTAR">PTAR</option></select>
         <select class="filt" id="eq-freq" onchange="renderEquipos()">
           <option value="">Toda frecuencia</option>
           <option value="MENSUAL">Mensual</option>
@@ -2238,6 +2258,7 @@ async function cambiarArea(areaId){
   currentArea=areaId;
   await fetchEquipos(areaId);
   DATA=getEquipos(areaId);
+  const selP=document.getElementById('eq-planta'); selP.value=''; selP.style.display=(areaId==='AMB')?'':'none';
   const area=getAreas().find(a=>a.id===areaId);
   if(area){
     document.getElementById('topbar-area-name').textContent=area.icono+' '+area.nombre;
@@ -2389,6 +2410,7 @@ function renderEquipos(){
   let rows=[];
   DATA.forEach(e=>{
     if(eqFilter!=='TODOS'&&e.categoria!==eqFilter) return;
+    const pF=document.getElementById('eq-planta').value; if(pF&&e.planta!==pF) return;
     if(searchQ&&!e.descripcion.toLowerCase().includes(searchQ)&&!(e.codigo||'').toLowerCase().includes(searchQ)) return;
     const intervs=calcIntervenciones(e.intervenciones);
     if(!intervs.length){ if(!estadoF) rows.push({eq:e,iv:null}); return; }
@@ -2401,7 +2423,7 @@ function renderEquipos(){
     const stC={VENCIDO:'st-vencido',PROXIMO:'st-proximo',OK:'st-ok',SIN:'st-sin'}[st];
     const stL={VENCIDO:'🔴 Vencido',PROXIMO:'⚠ Próximo',OK:'✅ OK',SIN:'Sin datos'}[st];
     const dias=iv?(iv.dias_para_proxima<0?`<span class="dias-num dias-red">${Math.abs(iv.dias_para_proxima)}d</span>`:`<span class="dias-num ${iv.dias_para_proxima<=30?'dias-yellow':'dias-green'}">${iv.dias_para_proxima}d</span>`):'--';
-    return `<tr><td><div class="eq-name">${eq.descripcion.substring(0,48)}${eq.descripcion.length>48?'...':''}<small>${eq.codigo||''}</small></div></td>
+    return `<tr><td><div class="eq-name">${eq.descripcion.substring(0,48)}${eq.descripcion.length>48?'...':''}<small>${eq.codigo||''}${eq.planta?' · '+eq.planta:''}</small></div></td>
       <td><span class="cat-badge cat-${eq.categoria.toLowerCase()}">${eq.categoria}</span></td>
       <td>${iv?`<span class="freq-tag">${iv.frecuencia}</span>`:'--'}</td>
       <td style="font-size:11px;">${iv?fmtDate(iv.ultima_fecha):'--'}</td>
@@ -2475,15 +2497,15 @@ function calDescargarCSV(){
   calItems().forEach(({e,ar})=>calOcurr(e).forEach(o=>{
     if(!calFilters[o.estado]) return;
     const d=new Date(o.f+'T00:00:00');
-    if(d.getFullYear()===calYear&&d.getMonth()===calMonth-1) rows.push({f:o.f,ar:ar.id,cod:e.codigo||'',eq:e.descripcion,cat:e.categoria,fr:o.iv.frecuencia,ul:o.proy?'':(o.iv.ultima_fecha||''),es:o.proy?'PROYECTADO':o.estado});
+    if(d.getFullYear()===calYear&&d.getMonth()===calMonth-1) rows.push({f:o.f,ar:ar.id,pl:e.planta||'',cod:e.codigo||'',eq:e.descripcion,cat:e.categoria,fr:o.iv.frecuencia,ul:o.proy?'':(o.iv.ultima_fecha||''),es:o.proy?'PROYECTADO':o.estado});
   }));
   if(!rows.length){ alert('No hay mantenimientos en este mes con los filtros activos.'); return; }
   rows.sort((a,b)=>a.f<b.f?-1:a.f>b.f?1:(a.ar<b.ar?-1:a.ar>b.ar?1:0));
   const NL=String.fromCharCode(10), CR=String.fromCharCode(13);
   const q=v=>'"'+String(v==null?'':v).split(CR).join(' ').split(NL).join(' ').split('"').join('""')+'"';
-  const head=['Fecha','Area','Codigo','Equipo','Categoria','Frecuencia','Ultima intervencion','Estado','Responsable','Fecha ejecucion','Observaciones'];
+  const head=['Fecha','Area','Planta','Codigo','Equipo','Categoria','Frecuencia','Ultima intervencion','Estado','Responsable','Fecha ejecucion','Observaciones'];
   const lines=['sep=;',head.map(q).join(';')];
-  rows.forEach(r=>lines.push([r.f,r.ar,r.cod,r.eq,r.cat,r.fr,r.ul,r.es,'','',''].map(q).join(';')));
+  rows.forEach(r=>lines.push([r.f,r.ar,r.pl,r.cod,r.eq,r.cat,r.fr,r.ul,r.es,'','',''].map(q).join(';')));
   const meses=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
   const blob=new Blob([String.fromCharCode(65279)+lines.join(NL)],{type:'text/csv;charset=utf-8;'});
   const url=URL.createObjectURL(blob), l=document.createElement('a');
@@ -2499,7 +2521,7 @@ function showCalDay(day,month,year){
   const ms=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
   document.getElementById('cal-day-detail').innerHTML=`<div class="section-title">📅 ${day} ${ms[month-1]} ${year} — ${items.length} intervención${items.length>1?'es':''}</div>
   <div class="alert-list">${items.map(({eq,iv,ar})=>`<div class="alert-card ${iv.estado==='PROXIMO'?'yellow':iv.estado==='OK'?'green':''}" onclick="showModal_area('${ar.id}',${eq.id})">
-    <div class="alert-header"><span class="cat-badge cat-${eq.categoria.toLowerCase()}">${eq.categoria}</span><div class="alert-title"><b>${ar.icono||''} ${ar.id}</b> · ${eq.descripcion.substring(0,52)}</div><span class="status-badge st-${iv.estado.toLowerCase()}">${iv.proy?'↻ PROYECTADO':iv.estado}</span></div>
+    <div class="alert-header"><span class="cat-badge cat-${eq.categoria.toLowerCase()}">${eq.categoria}</span><div class="alert-title"><b>${ar.icono||''} ${ar.id}${eq.planta?' '+eq.planta:''}</b> · ${eq.descripcion.substring(0,52)}</div><span class="status-badge st-${iv.estado.toLowerCase()}">${iv.proy?'↻ PROYECTADO':iv.estado}</span></div>
     <div class="alert-meta"><span>⏱ ${iv.frecuencia}</span>${iv.proy?'':`<span>📅 ${fmtDate(iv.ultima_fecha)}</span>`}</div></div>`).join('')}</div>`;
 }
 
