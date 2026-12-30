@@ -66,6 +66,7 @@ def init_db():
         migrar_amb_excel()
         migrar_co_serv()
         migrar_amb_planta()
+        migrar_separar_unidades()
         migrar_lb_excel()
         quitar_lb_9()
         init_actividades()
@@ -532,6 +533,49 @@ def migrar_amb_planta():
         conn.commit(); cur.close(); conn.close()
     except Exception as ex:
         print("migrar_amb_planta error:", ex)
+
+SEP_UNIDADES = [
+    # (id, [(descripcion, codigo)])  -> la primera unidad conserva el id original
+    (289, [("REFRIGERACION CAVA 5 EVAPORADOR %d CABERO [RE-EVA-20-E%d]" % (n, n), "RE-EVA-20-E%d" % n) for n in range(1, 5)]),
+    (290, [("REFRIGERACION CAVA 6A EVAPORADOR %d CABERO [RE-EVA-22-E%d]" % (n, n), "RE-EVA-22-E%d" % n) for n in range(1, 5)]),
+    (291, [("REFRIGERACION CAVA 6B EVAPORADOR %d CABERO [RE-EVA-24-E%d]" % (n, n), "RE-EVA-24-E%d" % n) for n in range(1, 5)]),
+    (292, [("REFRIGERACION CAVA 7 EVAPORADOR %d CABERO [RE-EVA-26-E%d]" % (n, n), "RE-EVA-26-E%d" % n) for n in range(1, 5)]),
+    (293, [("REFRIGERACION CAVA 8 EVAPORADOR %d CABERO 28.2 KW [DS-CAV-08-E%d]" % (n, n), "DS-CAV-08-E%d" % n) for n in range(1, 3)]),
+    (294, [("REFRIGERACION CAVA 9 EVAPORADOR %d CABERO 28.2KW [DS-CAV-09-E%d]" % (n, n), "DS-CAV-09-E%d" % n) for n in range(1, 3)]),
+    (295, [("REFRIGERACION CAVA 10 EVAPORADOR %d CABERO 28.2KW [DS-CAV-10-E%d]" % (n, n), "DS-CAV-10-E%d" % n) for n in range(1, 3)]),
+    (194, [("02_BOMBA AGUA TK ROJAS", None), ("02_BOMBA AGUA TK VERDES", None)]),
+    (196, [("04_BOMBA 1 HOMOGENIZACION -DAF", None), ("04_BOMBA 2 HOMOGENIZACION -DAF", None)]),
+    (197, [("05_MEDIDOR CAUDAL ELECTROMAGNETICO HOMOGENIZACION", None), ("05_MEDIDOR CAUDAL ELECTROMAGNETICO FISICOQUIMICO", None)]),
+    (206, [("29_AIREADOR SUMERGIBLE 1 HOMOGENIZACION", None), ("29_AIREADOR SUMERGIBLE 2 HOMOGENIZACION", None)]),
+    # evaporador 2 de la cava de visceras: el equipo 305 ya es el evaporador 1
+    (305, [(None, None), ("REFRIGERACION FREON CAVA DE ACONDICIONAMIENTO DE VISCERAS HISPANIA EVAPORADOR 2- 24.75 KW [RE-EVA-28-E2]", "RE-EVA-28-E2")]),
+]
+
+def migrar_separar_unidades():
+    nombre = "separar_unidades_2026_12_30"
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("CREATE TABLE IF NOT EXISTS migraciones (nombre TEXT PRIMARY KEY)")
+        cur.execute("SELECT 1 FROM migraciones WHERE nombre=%s", (nombre,))
+        if cur.fetchone():
+            cur.close(); conn.close(); return
+        for eid, unidades in SEP_UNIDADES:
+            cur.execute("SELECT * FROM equipos WHERE id=%s", (eid,))
+            orig = cur.fetchone()
+            if not orig: continue
+            for i, (desc, cod) in enumerate(unidades):
+                if i == 0:
+                    if desc:
+                        cur.execute("UPDATE equipos SET descripcion=%s, codigo=%s WHERE id=%s", (desc, cod, eid))
+                    continue
+                cur.execute("SELECT COALESCE(MAX(id),0)+1 AS nid FROM equipos")
+                nid = cur.fetchone()["nid"]
+                cur.execute("INSERT INTO equipos (id,area_id,categoria,descripcion,codigo,intervenciones,planta) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                            (nid, orig["area_id"], orig["categoria"], desc, cod if cod else orig["codigo"], json.dumps(orig["intervenciones"]), orig.get("planta")))
+        cur.execute("INSERT INTO migraciones (nombre) VALUES (%s)", (nombre,))
+        conn.commit(); cur.close(); conn.close()
+    except Exception as ex:
+        print("migrar_separar_unidades error:", ex)
 
 LB_QUITAR_9 = ['BASCULA DE PLATAFORMA SUBPRODUCTOS', 'BOMBA AUTOCEBANTE TANQUE FISICO QUIMICO', 'BOMBA AZUL 01 DE LA CONDENSADORA GRANDE', 'BASCULA MUELLE 2 DE CANALES', 'MUELLE 6 DE CANALES', 'BOMBA DE CAPTCION DE 15 HP', 'BOMBA DE CAPTACION DE 25 HP', 'MOTORREDUCTOR DEL CEPILLO DEL TAMIZ ROTATIVO', 'BOMBA DE CLORACION PTAP']
 
