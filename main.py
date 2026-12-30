@@ -63,6 +63,7 @@ def init_db():
         migrar_lb_fix_despernancador()
         quitar_transformador_ptap()
         migrar_amb_excel()
+        migrar_co_serv()
         migrar_lb_excel()
         quitar_lb_9()
         init_actividades()
@@ -486,6 +487,32 @@ def migrar_amb_excel():
         conn.commit(); cur.close(); conn.close()
     except Exception as ex:
         print("migrar_amb_excel error:", ex)
+
+CO_SERV_2026 = [['BASCULA PARA GANADO EN PIE 1 TRU TEST [CO-BAS-01] 8010-00291', [['MENSUAL', '2026-12-27'], ['SEMESTRAL', '2026-10-28'], ['ANUAL', '2026-09-27']]], ['BASCULA PARA GANADO EN PIE 2 TRU TEST [CO-BAS-02] 8010-00291', [['MENSUAL', '2026-12-28'], ['SEMESTRAL', '2026-11-28'], ['ANUAL', '2026-06-28']]], ['BOMBA HIDROFLOW (BAÑADERA) BARNES 15 HP [CO-BOM-01]', [['MENSUAL', '2026-12-05'], ['SEMESTRAL', '2026-08-05']]], ['BOMBA HIDROFLOW (BAÑADERA) BARNES 15 HP [CO-BOM-02]', [['MENSUAL', '2026-12-05'], ['SEMESTRAL', '2026-12-06']]], ['PESA DE CORRALES 20 KG [CO-PEP-01] 8080-00058', [['ANUAL', '2026-06-14']]], ['BOMBA CENTRIFUGA ARCO DESINFECCION 5-1 PEDROLLO 231132 0.85 HP [CO-BOM-04]', [['ANUAL', '2026-07-12']]], ['BOMBA HIDROFLOW (BAÑADERA) BARNES 15 HP [CO-BOM-03]', [['MENSUAL', '2026-12-12'], ['SEMESTRAL', '2026-12-13']]], ['CAMPO FOTOVOLTAICO SSCR-93 ( 1363 PANELES SOLARES ) TRINA SOLAR 729,205 KW [SU-FOT-01]', [['TRIMESTRAL', '2026-10-21'], ['SEMESTRAL', '2026-12-23'], ['ANUAL', '2026-09-20']]], ['CELDA DE SECCIONAMIENTO DEMITAS [SU-CEL-01] 8010-00150', [['SEMESTRAL', '2026-10-14'], ['ANUAL', '2026-09-13']]], ['TRANSFORMADOR MAGNETRON 150 KVA [AD-TRA-01] 8010-00094', [['MENSUAL', '2026-12-14'], ['SEMESTRAL', '2026-08-19'], ['ANUAL', '2026-10-13']]], ['TRANSFORMADOR EL WATTIO 242911 112.5 KVA [SU-TRA-02] 8010-00297', [['MENSUAL', '2026-12-26'], ['SEMESTRAL', '2026-09-26'], ['ANUAL', '2026-10-25']]], ['TRANSFORMADOR DE 75 KVA TPL 735550 75 KVA [AD-TRA-02]', [['MENSUAL', '2026-12-16'], ['SEMESTRAL', '2026-08-19'], ['ANUAL', '2026-07-15']]], ['TRANSFORMADOR PRINCIPAL MAGNETRON 1600 KVA [SU-TRA-01] 8010-00096', [['MENSUAL', '2026-12-27'], ['SEMESTRAL', '2026-11-27'], ['ANUAL', '2026-09-27']]], ['TRANSFORMADOR EL WATTIO 112.5 KVA DESPOSTE', [['MENSUAL', '2026-12-12'], ['SEMESTRAL', '2026-08-15'], ['ANUAL', '2026-02-11']]], ['TRANSFORMADOR (CONTINGENCIA) MAGNETRON- TPL 507501 112.5 KVA [MA-TRA-01] 8010-00095', [['MENSUAL', '2026-12-19'], ['SEMESTRAL', '2026-08-22'], ['ANUAL', '2026-12-20']]]]
+
+def migrar_co_serv():
+    nombre = "co_serv_2026_12_30"
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("CREATE TABLE IF NOT EXISTS migraciones (nombre TEXT PRIMARY KEY)")
+        cur.execute("SELECT 1 FROM migraciones WHERE nombre=%s", (nombre,))
+        if cur.fetchone():
+            cur.close(); conn.close(); return
+        cur.execute("SELECT id,descripcion,intervenciones FROM equipos WHERE area_id IN ('CO','SERV')")
+        existing = cur.fetchall()
+        for desc, ivs in CO_SERV_2026:
+            for q in [x for x in existing if x["descripcion"] == desc]:
+                viejas = q["intervenciones"] if isinstance(q["intervenciones"], list) else json.loads(q["intervenciones"] or "[]")
+                nuevas = {i["frecuencia"]: i for i in viejas}
+                for frec, fecha in ivs:
+                    iv = nuevas.get(frec) or {"frecuencia": frec, "dias_ciclo": AMB_DIAS[frec]}
+                    if fecha and not iv.get("ultima_fecha"): iv["ultima_fecha"] = fecha
+                    nuevas[frec] = iv
+                cur.execute("UPDATE equipos SET intervenciones=%s WHERE id=%s", (json.dumps(list(nuevas.values())), q["id"]))
+        cur.execute("INSERT INTO migraciones (nombre) VALUES (%s)", (nombre,))
+        conn.commit(); cur.close(); conn.close()
+    except Exception as ex:
+        print("migrar_co_serv error:", ex)
 
 LB_QUITAR_9 = ['BASCULA DE PLATAFORMA SUBPRODUCTOS', 'BOMBA AUTOCEBANTE TANQUE FISICO QUIMICO', 'BOMBA AZUL 01 DE LA CONDENSADORA GRANDE', 'BASCULA MUELLE 2 DE CANALES', 'MUELLE 6 DE CANALES', 'BOMBA DE CAPTCION DE 15 HP', 'BOMBA DE CAPTACION DE 25 HP', 'MOTORREDUCTOR DEL CEPILLO DEL TAMIZ ROTATIVO', 'BOMBA DE CLORACION PTAP']
 
