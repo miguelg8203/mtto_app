@@ -62,6 +62,7 @@ def init_db():
         migrar_lb_fechas_pedido()
         migrar_lb_fix_despernancador()
         quitar_transformador_ptap()
+        migrar_amb_excel()
         migrar_lb_excel()
         quitar_lb_9()
         init_actividades()
@@ -457,6 +458,34 @@ def quitar_transformador_ptap():
         conn.commit(); cur.close(); conn.close()
     except Exception as ex:
         print("quitar_transformador_ptap error:", ex)
+
+AMB_EXCEL_2026 = [['01_DISCOS DIFUSORES', [['MENSUAL', '2026-12-05'], ['ANUAL', '2026-12-01']]], ['02_BOMBA AGUA TK R-V 2 UNDS', [['MENSUAL', '2026-12-05'], ['ANUAL', '2026-06-04']]], ['03_BOMBA SUMERGIBLE RUMEN', [['MENSUAL', '2026-12-06'], ['ANUAL', '2026-12-06']]], ['04_BOMBA 2 UNDS HOMOGENIZACION -DAF', [['MENSUAL', '2026-12-07'], ['ANUAL', '2026-06-07']]], ['05_MEDIDORES CAUDAL ELECTROMAGNETICOS', [['MENSUAL', '2026-12-08'], ['SEMESTRAL', '2026-12-09'], ['ANUAL', '2026-12-07']]], ['06_DAF SUKO ENVITECH [AR-DAF-01]', [['MENSUAL', '2026-12-29'], ['TRIMESTRAL', '2026-12-29'], ['SEMESTRAL', '2026-10-30'], ['ANUAL', '2026-10-28']]], ['07_BOMBA CENTRIGUFA_LODOS DAF', [['MENSUAL', '2026-12-09'], ['SEMESTRAL', '2026-12-10']]], ['08_BOMBA DAF - BIOLOGICO', [['MENSUAL', '2026-12-12'], ['ANUAL', '2026-06-11']]], ['09_AIREADORES KAESER', [['ANUAL', '2026-12-13']]], ['10_BOMBA PULMON BIO - FQ', [['MENSUAL', '2026-12-14'], ['ANUAL', '2026-06-14']]], ['14_TABLERO PRINCIPAL', [['TRIMESTRAL', '2026-12-15']]], ['20_TAMIZ ROTATIVO RETENCION SOLIDOS PROTON 2145153 2HP [AR-TAM-01] 8010-00286', [['TRIMESTRAL', '2026-12-12'], ['SEMESTRAL', '2026-08-16'], ['ANUAL', '2026-02-12']]], ['23_BOMBA AUTOCEBANTE FILTROS', [['MENSUAL', '2026-12-16'], ['SEMESTRAL', '2026-12-17']]], ['29_AIREADORES SUMERGIBLES 2 UNDS HOMOGENIZACION', [['MENSUAL', '2026-12-19'], ['SEMESTRAL', '2026-12-20'], ['ANUAL', '2026-12-20'], ['BIANUAL', '2025-12-20']]], ['31_SCREW PRESS', [['MENSUAL', '2026-12-20'], ['TRIMESTRAL', '2026-12-19'], ['SEMESTRAL', '2026-12-23'], ['ANUAL', '2026-02-19']]], ['32_TORNILLO PRENSA', [['MENSUAL', '2026-12-21'], ['TRIMESTRAL', '2026-12-22'], ['SEMESTRAL', '2026-12-23'], ['ANUAL', '2026-02-22']]], ['17_BOMBA MULTIETAPAS -', [['MENSUAL', '2026-12-12'], ['SEMESTRAL', '2026-11-12'], ['ANUAL', '2026-01-11']]], ['11_COAGULANTE FQ', [['MENSUAL', '2026-12-26'], ['TRIMESTRAL', '2026-10-27'], ['ANUAL', '2026-09-27']]], ['12_FLOCULANTE FQ', [['MENSUAL', '2026-12-05'], ['TRIMESTRAL', '2026-11-06'], ['ANUAL', '2026-09-06']]], ['13_ACTUADOR ELECTRICO FQ', [['TRIMESTRAL', '2026-12-08']]], ['15_SONDA PORTATIL', [['ANUAL', '2026-07-14']]], ['16_FLOCULADOR', [['TRIMESTRAL', '2026-10-21']]], ['18_BOMBA TRITURADORA PIELES', [['MENSUAL', '2026-12-29'], ['TRIMESTRAL', '2026-12-01'], ['ANUAL', '2026-03-01']]], ['19_CRIBA AUTOLIMPIANTE', [['MENSUAL', '2026-12-05'], ['SEMESTRAL', '2026-10-03'], ['ANUAL', '2026-09-01']]], ['21_SONDA DE OXIGENO', [['MENSUAL', '2026-12-08'], ['TRIMESTRAL', '2026-12-08'], ['ANUAL', '2026-03-08']]], ['22_BOMBA LAVADO', [['MENSUAL', '2026-12-09'], ['SEMESTRAL', '2026-11-11'], ['ANUAL', '2026-07-08']]], ['24_BOMBA DOSIFICADORA COAGUALANTE DAF', [['MENSUAL', '2026-12-12'], ['TRIMESTRAL', '2026-10-13'], ['ANUAL', '2026-10-11']]], ['25_SISTEMA ACTUADORES NEUMUTICOS_FILTRACION', [['MENSUAL', '2026-12-13'], ['ANUAL', '2026-12-13']]], ['26_COMPRESOR NUEVO', [['MENSUAL', '2026-12-15'], ['BIMENSUAL', '2026-11-15']]], ['28_TRANSMISOR DE PRESION', [['SEMESTRAL', '2026-12-23'], ['ANUAL', '2026-02-19']]], ['30_ HOMOGENIZADOR DE LODOS', [['MENSUAL', '2026-12-22'], ['SEMESTRAL', '2026-08-26']]], ['HIDROLAVADORA ELÉCTRICA ECOMAX 3WZ-1522-3S2-220V', [['MENSUAL', '2026-12-06'], ['SEMESTRAL', '2026-09-06'], ['ANUAL', '2026-05-05']]], ['ELECTROBOMBA CENTRIFUGA CAPTACION TITULAR - 15HP', [['MENSUAL', '2026-10-29'], ['SEMESTRAL', '2026-10-29']]], ['ELECTROBOMBA CENTRIFUGA CLORO - sin datos', [['MENSUAL', '2026-11-20'], ['SEMESTRAL', '2026-11-20']]], ['ELECTROBOMBA CENTRIFUGA DESARENADOR TITULAR - 25Hp', [['MENSUAL', '2026-11-29'], ['SEMESTRAL', '2026-11-29']]], ['ELECTROBOMBA CENTRIFUGA PLANTA # 1 - 7.5HP', [['MENSUAL', '2026-12-26'], ['SEMESTRAL', '2026-12-27']]], ['ELECTROBOMBA CENTRIFUGA PLANTA # 2 - 7.5HP', [['MENSUAL', '2026-12-27'], ['SEMESTRAL', '2026-08-30']]], ['ELECTROBOMBA SUMERGIBLE [AP-BSL-02]', [['MENSUAL', '2026-12-28'], ['SEMESTRAL', '2026-12-30']]], ['BOMBA DOSIFICADORA CONCEPT PLUS [AP-DOS -01]', [['MENSUAL', '2026-12-22'], ['TRIMESTRAL', '2026-12-22'], ['ANUAL', '2026-02-22']]], ['BOMBA DOSIFICADORA CONCEPT PLUS [AP-DOS -02]', [['MENSUAL', '2026-12-23'], ['TRIMESTRAL', '2026-12-22'], ['ANUAL', '2026-02-22']]], ['COMPRESOR DE PISTON HANSHIN 60 PSI [AP-CDP-02]', [['MENSUAL', '2026-12-14'], ['ANUAL', '2026-02-15']]], ['ELECTROBOMBA CENTRIFUGA CAPTACION CONTINGENCIA - 25Hp -', [['MENSUAL', '2026-10-28'], ['SEMESTRAL', '2026-10-28']]], ['ELECTROBOMBA CENTRIFUGA CONTINGENCIA - 7.5 HP', [['MENSUAL', '2026-12-27'], ['SEMESTRAL', '2026-10-28']]], ['ELECTROBOMBA CENTRIFUGA DESARENADOR CONTINGENCIA - 25Hp', [['MENSUAL', '2026-11-29'], ['SEMESTRAL', '2026-11-29']]], ['FILTRO 1 - [AP-FLT-01]', [['MENSUAL', '2026-12-14']]], ['FILTRO 2 - [AP-FLT-02]', [['MENSUAL', '2026-12-21']]], ['FILTRO 3 - [AP-FLT-03]', [['MENSUAL', '2026-12-26']]], ['FILTRO 4 - [AP-FLT-04]', [['MENSUAL', '2026-12-05']]], ['FILTRO 5 - [AP-FLT-05]', [['MENSUAL', '2026-12-13']]], ['FILTRO 6 -[AP-FLT-06]', [['MENSUAL', '2026-12-14']]]]
+
+AMB_DIAS = {'MENSUAL': 30, 'BIMENSUAL': 60, 'TRIMESTRAL': 90, 'CUATRIMESTRAL': 120, 'SEMESTRAL': 180, 'ANUAL': 365, 'BIANUAL': 730}
+
+def migrar_amb_excel():
+    nombre = "amb_excel_2026_12_30"
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("CREATE TABLE IF NOT EXISTS migraciones (nombre TEXT PRIMARY KEY)")
+        cur.execute("SELECT 1 FROM migraciones WHERE nombre=%s", (nombre,))
+        if cur.fetchone():
+            cur.close(); conn.close(); return
+        cur.execute("SELECT id,descripcion,intervenciones FROM equipos WHERE area_id='AMB'")
+        existing = cur.fetchall()
+        for desc, ivs in AMB_EXCEL_2026:
+            for q in [x for x in existing if x["descripcion"] == desc]:
+                viejas = q["intervenciones"] if isinstance(q["intervenciones"], list) else json.loads(q["intervenciones"] or "[]")
+                nuevas = {i["frecuencia"]: i for i in viejas}
+                for frec, fecha in ivs:
+                    iv = nuevas.get(frec) or {"frecuencia": frec, "dias_ciclo": AMB_DIAS[frec]}
+                    if fecha and not iv.get("ultima_fecha"): iv["ultima_fecha"] = fecha
+                    nuevas[frec] = iv
+                cur.execute("UPDATE equipos SET intervenciones=%s WHERE id=%s", (json.dumps(list(nuevas.values())), q["id"]))
+        cur.execute("INSERT INTO migraciones (nombre) VALUES (%s)", (nombre,))
+        conn.commit(); cur.close(); conn.close()
+    except Exception as ex:
+        print("migrar_amb_excel error:", ex)
 
 LB_QUITAR_9 = ['BASCULA DE PLATAFORMA SUBPRODUCTOS', 'BOMBA AUTOCEBANTE TANQUE FISICO QUIMICO', 'BOMBA AZUL 01 DE LA CONDENSADORA GRANDE', 'BASCULA MUELLE 2 DE CANALES', 'MUELLE 6 DE CANALES', 'BOMBA DE CAPTCION DE 15 HP', 'BOMBA DE CAPTACION DE 25 HP', 'MOTORREDUCTOR DEL CEPILLO DEL TAMIZ ROTATIVO', 'BOMBA DE CLORACION PTAP']
 
