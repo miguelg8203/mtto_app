@@ -74,6 +74,7 @@ def init_db():
         seed_tecnicos_actividades()
         init_hojas()
         migrar_hojas_drive()
+        migrar_repuestos()
         init_usuarios()
     except Exception as e:
         print("DB init error:", e)
@@ -678,6 +679,32 @@ def migrar_hojas_drive():
     except Exception as e:
         print("migrar_hojas_drive error:", e)
 
+
+def migrar_repuestos():
+    """Carga los repuestos del Excel REPUESTOS_EQUIPOS por equipo. No pisa repuestos ya existentes de un equipo."""
+    nombre = "repuestos_2026_12_30"
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("CREATE TABLE IF NOT EXISTS repuestos_equipo (equipo_id BIGINT PRIMARY KEY, items JSONB)")
+        cur.execute("CREATE TABLE IF NOT EXISTS migraciones (nombre TEXT PRIMARY KEY)")
+        cur.execute("SELECT 1 FROM migraciones WHERE nombre=%s", (nombre,))
+        if cur.fetchone():
+            conn.commit(); cur.close(); conn.close(); return
+        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "repuestos_data.json")
+        with open(ruta, encoding="utf-8") as fh: data = json.load(fh)
+        ok = 0; sin_equipo = 0
+        for d in data:
+            cur.execute("SELECT id FROM equipos WHERE codigo=%s", (d["codigo"],))
+            q = cur.fetchone()
+            if not q: sin_equipo += 1; continue
+            cur.execute("INSERT INTO repuestos_equipo (equipo_id, items) VALUES (%s,%s) ON CONFLICT (equipo_id) DO NOTHING", (q["id"], json.dumps(d["items"])))
+            ok += 1
+        cur.execute("INSERT INTO migraciones (nombre) VALUES (%s)", (nombre,))
+        conn.commit(); cur.close(); conn.close()
+        print("migrar_repuestos: %d equipos, %d sin equipo" % (ok, sin_equipo))
+    except Exception as e:
+        print("migrar_repuestos error:", e)
+
 LB_QUITAR_9 = ['BASCULA DE PLATAFORMA SUBPRODUCTOS', 'BOMBA AUTOCEBANTE TANQUE FISICO QUIMICO', 'BOMBA AZUL 01 DE LA CONDENSADORA GRANDE', 'BASCULA MUELLE 2 DE CANALES', 'MUELLE 6 DE CANALES', 'BOMBA DE CAPTCION DE 15 HP', 'BOMBA DE CAPTACION DE 25 HP', 'MOTORREDUCTOR DEL CEPILLO DEL TAMIZ ROTATIVO', 'BOMBA DE CLORACION PTAP']
 
 def quitar_lb_9():
@@ -1174,6 +1201,16 @@ def ver_hoja_vida(equipo_id: int):
     r = cur.fetchone(); cur.close(); conn.close()
     if not r: return {"existe": False}
     return {"existe": True, "nombre": r["nombre"], "datos": r["datos"], "subido": r["subido"], "foto": r["foto"], "editado": r["editado"], "tiene_archivo": r["tiene"]}
+
+@app.get("/api/repuestos/{equipo_id}")
+def ver_repuestos(equipo_id: int):
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("SELECT items FROM repuestos_equipo WHERE equipo_id=%s", (equipo_id,))
+        r = cur.fetchone(); cur.close(); conn.close()
+        return {"items": (r["items"] if r else []) or []}
+    except Exception:
+        return {"items": []}
 
 @app.get("/api/hojas-vida/{equipo_id}/archivo")
 def bajar_hoja_vida(equipo_id: int):
@@ -2711,6 +2748,23 @@ function _hvLista(a){ return a&&a.length?'<ul style="margin:4px 0 0 18px;padding
 function _hvAdmin(){ const s=window._ses||{}; return s.rol==='admin'; }
 function _hvPuedeEditar(){ const s=window._ses||{}; return s.rol==='admin'||nivelSec('equipos')==='editar'||nivelSec('equipos')==='total'; }
 function _hvEquipo(){ try{ return getEquipos(currentArea).find(x=>x.id==_hvEq)||null; }catch(e){ return null; } }
+async function _hvRepuestos(eqId){
+  try{
+    const r=await fetch('/api/repuestos/'+eqId); if(!r.ok) return;
+    const d=await r.json(), it=d.items||[]; if(!it.length||_hvEq!==eqId) return;
+    const b=document.getElementById('hv-body'); if(!b) return;
+    const th='padding:6px 8px;font-size:11px;color:var(--td);text-align:left;', td='padding:6px 8px;font-size:12px;border-top:1px solid var(--bd);vertical-align:top;';
+    const grupos=[]; it.forEach(x=>{ const g=x.grupo||''; let o=grupos.find(y=>y.g===g); if(!o){ o={g:g,l:[]}; grupos.push(o); } o.l.push(x); });
+    let h='<div style="font-size:11px;font-weight:700;color:var(--td);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 6px;">Repuestos ('+it.length+')</div>';
+    grupos.forEach(o=>{
+      if(o.g) h+='<div style="font-size:12px;font-weight:600;color:var(--tb);margin:8px 0 4px;">'+_esc(o.g)+'</div>';
+      h+='<div style="overflow-x:auto;margin-bottom:8px;"><table style="width:100%;border-collapse:collapse;min-width:520px;"><thead><tr style="background:var(--s3);"><th style="'+th+'">Repuesto</th><th style="'+th+'">Inglés</th><th style="'+th+'">Código</th><th style="'+th+'">Cód. Colbeef</th><th style="'+th+'">Cant.</th></tr></thead><tbody>'
+        +o.l.map(x=>'<tr><td style="'+td+'">'+_esc(x.repuesto)+(x.detalle?'<div style="color:var(--td);margin-top:3px;">'+_esc(x.detalle)+'</div>':'')+'</td><td style="'+td+'">'+_esc(x.ingles||'')+'</td><td style="'+td+'">'+_esc(x.codigo||'')+'</td><td style="'+td+'">'+_esc(x.codigo_colbeef||'')+'</td><td style="'+td+'">'+_esc((x.cantidad||'')+(x.unidad?' '+x.unidad:''))+'</td></tr>').join('')
+        +'</tbody></table></div>';
+    });
+    b.insertAdjacentHTML('beforeend',h);
+  }catch(e){}
+}
 async function abrirHV(eqId){
   _hvEq=eqId; _hvFoto=undefined;
   const e0=_hvEquipo();
@@ -2722,7 +2776,7 @@ async function abrirHV(eqId){
   _hvData=d;
   const bEdit=_hvPuedeEditar()?'<button class="btn-primary" onclick="editarHV()">'+(d.existe?'Editar':'Crear hoja de vida')+'</button>':'';
   const bXls=_hvAdmin()?'<button class="btn-secondary" onclick="document.getElementById(&#39;hv-file&#39;).click()">'+(d.tiene_archivo?'Reemplazar Excel':'Subir Excel')+'</button>':'';
-  if(!d.existe){ b.innerHTML='<div style="font-size:13px;color:var(--td);margin-bottom:14px;">Este equipo aún no tiene hoja de vida.'+((bEdit||bXls)?'':' La crea quien tenga permiso de editar equipos.')+'</div><div style="display:flex;gap:8px;flex-wrap:wrap;">'+bEdit+bXls+'</div>'; return; }
+  if(!d.existe){ b.innerHTML='<div style="font-size:13px;color:var(--td);margin-bottom:14px;">Este equipo aún no tiene hoja de vida.'+((bEdit||bXls)?'':' La crea quien tenga permiso de editar equipos.')+'</div><div style="display:flex;gap:8px;flex-wrap:wrap;">'+bEdit+bXls+'</div>'; _hvRepuestos(eqId); return; }
   const x=d.datos||{}, th='padding:6px 8px;font-size:11px;color:var(--td);text-align:left;', td='padding:6px 8px;font-size:12px;border-top:1px solid var(--bd);vertical-align:top;';
   const fila=(a,v)=>'<div style="font-size:12px;"><span style="color:var(--td);">'+a+':</span> <b style="color:var(--tb);">'+(_esc(v)||'-')+'</b></div>';
   let h='<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-bottom:14px;"><div style="flex:1;min-width:220px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:6px 16px;">'
@@ -2733,7 +2787,7 @@ async function abrirHV(eqId){
   if((x.plan||[]).length) h+='<div style="font-size:11px;font-weight:700;color:var(--td);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px;">Plan de mantenimiento preventivo</div><div style="overflow-x:auto;margin-bottom:14px;"><table style="width:100%;border-collapse:collapse;min-width:560px;"><thead><tr style="background:var(--s2);"><th style="'+th+'">Parte o sistema</th><th style="'+th+'">Actividad</th><th style="'+th+'">Frecuencia</th><th style="'+th+'">Duración</th><th style="'+th+'">Descripción</th><th style="'+th+'">Recursos</th></tr></thead><tbody>'+x.plan.map(f=>'<tr>'+f.map(v=>'<td style="'+td+'">'+_esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   h+='<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">'+bEdit+(d.tiene_archivo?'<button class="btn-secondary" onclick="bajarHV()">Descargar Excel original</button>':'')+bXls+'</div>'
     +'<div style="font-size:11px;color:var(--td);margin-top:8px;">'+(d.tiene_archivo?'Excel: '+_esc(d.nombre)+' · subido '+_esc(d.subido):'Creada en la app · '+_esc(d.subido))+(d.editado?' · Editada '+_esc(d.editado)+(d.tiene_archivo?' (el Excel original no incluye estos cambios)':''):'')+'</div>';
-  b.innerHTML=h;
+  b.innerHTML=h; _hvRepuestos(eqId);
 }
 function editarHV(){
   const d=_hvData||{}, x=d.datos||{}, e0=_hvEquipo(), NL=String.fromCharCode(10);
