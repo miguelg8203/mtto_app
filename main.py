@@ -61,6 +61,7 @@ def init_db():
         migrar_log_fechas()
         migrar_lb_fechas_pedido()
         migrar_lb_fix_despernancador()
+        quitar_transformador_ptap()
         migrar_lb_excel()
         quitar_lb_9()
         init_actividades()
@@ -437,6 +438,25 @@ def migrar_lb_fix_despernancador():
         conn.commit(); cur.close(); conn.close()
     except Exception as ex:
         print("migrar_lb_fix_despernancador error:", ex)
+
+def quitar_transformador_ptap():
+    nombre = "quitar_transformador_ptap_2026_12_30"
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("CREATE TABLE IF NOT EXISTS migraciones (nombre TEXT PRIMARY KEY)")
+        cur.execute("SELECT 1 FROM migraciones WHERE nombre=%s", (nombre,))
+        if cur.fetchone():
+            cur.close(); conn.close(); return
+        cur.execute("SELECT id FROM equipos WHERE area_id='AMB' AND descripcion LIKE 'TRANSFORMADOR PTAP MAGNETRON%'")
+        ids = [r["id"] for r in cur.fetchall()]
+        for i in ids:
+            try: cur.execute("DELETE FROM hojas_vida WHERE equipo_id=%s", (i,))
+            except Exception: conn.rollback()
+            cur.execute("DELETE FROM equipos WHERE id=%s", (i,))
+        cur.execute("INSERT INTO migraciones (nombre) VALUES (%s)", (nombre,))
+        conn.commit(); cur.close(); conn.close()
+    except Exception as ex:
+        print("quitar_transformador_ptap error:", ex)
 
 LB_QUITAR_9 = ['BASCULA DE PLATAFORMA SUBPRODUCTOS', 'BOMBA AUTOCEBANTE TANQUE FISICO QUIMICO', 'BOMBA AZUL 01 DE LA CONDENSADORA GRANDE', 'BASCULA MUELLE 2 DE CANALES', 'MUELLE 6 DE CANALES', 'BOMBA DE CAPTCION DE 15 HP', 'BOMBA DE CAPTACION DE 25 HP', 'MOTORREDUCTOR DEL CEPILLO DEL TAMIZ ROTATIVO', 'BOMBA DE CLORACION PTAP']
 
