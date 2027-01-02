@@ -75,6 +75,7 @@ def init_db():
         init_hojas()
         migrar_hojas_drive()
         migrar_repuestos()
+        migrar_repuestos_plan()
         init_usuarios()
     except Exception as e:
         print("DB init error:", e)
@@ -704,6 +705,39 @@ def migrar_repuestos():
         print("migrar_repuestos: %d equipos, %d sin equipo" % (ok, sin_equipo))
     except Exception as e:
         print("migrar_repuestos error:", e)
+
+def migrar_repuestos_plan():
+    """Agrega a la lista de repuestos de cada equipo los repuestos nombrados en la columna Recursos del plan. No borra nada ni duplica."""
+    nombre = "repuestos_plan_2027_01_02"
+    try:
+        conn = get_conn(); cur = conn.cursor()
+        cur.execute("CREATE TABLE IF NOT EXISTS repuestos_equipo (equipo_id BIGINT PRIMARY KEY, items JSONB)")
+        cur.execute("CREATE TABLE IF NOT EXISTS migraciones (nombre TEXT PRIMARY KEY)")
+        cur.execute("SELECT 1 FROM migraciones WHERE nombre=%s", (nombre,))
+        if cur.fetchone():
+            conn.commit(); cur.close(); conn.close(); return
+        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "repuestos_plan_data.json")
+        with open(ruta, encoding="utf-8") as fh: data = json.load(fh)
+        nz = lambda t: re.sub(r"[^a-z0-9]+", " ", str(t).lower()).strip()
+        eq = 0; agregados = 0; sin_equipo = 0
+        for d in data:
+            cur.execute("SELECT id FROM equipos WHERE codigo=%s", (d["codigo"],))
+            q = cur.fetchone()
+            if not q: sin_equipo += 1; continue
+            cur.execute("SELECT items FROM repuestos_equipo WHERE equipo_id=%s", (q["id"],))
+            r = cur.fetchone()
+            items = list(r["items"]) if r and r["items"] else []
+            ya = {nz(i.get("repuesto", "")) for i in items}
+            nuevos = [i for i in d["items"] if nz(i["repuesto"]) not in ya]
+            if not nuevos: continue
+            cur.execute("INSERT INTO repuestos_equipo (equipo_id, items) VALUES (%s,%s) ON CONFLICT (equipo_id) DO UPDATE SET items=EXCLUDED.items",
+                        (q["id"], json.dumps(items + nuevos)))
+            eq += 1; agregados += len(nuevos)
+        cur.execute("INSERT INTO migraciones (nombre) VALUES (%s)", (nombre,))
+        conn.commit(); cur.close(); conn.close()
+        print("migrar_repuestos_plan: %d equipos, %d repuestos agregados, %d sin equipo" % (eq, agregados, sin_equipo))
+    except Exception as e:
+        print("migrar_repuestos_plan error:", e)
 
 LB_QUITAR_9 = ['BASCULA DE PLATAFORMA SUBPRODUCTOS', 'BOMBA AUTOCEBANTE TANQUE FISICO QUIMICO', 'BOMBA AZUL 01 DE LA CONDENSADORA GRANDE', 'BASCULA MUELLE 2 DE CANALES', 'MUELLE 6 DE CANALES', 'BOMBA DE CAPTCION DE 15 HP', 'BOMBA DE CAPTACION DE 25 HP', 'MOTORREDUCTOR DEL CEPILLO DEL TAMIZ ROTATIVO', 'BOMBA DE CLORACION PTAP']
 
