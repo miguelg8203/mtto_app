@@ -900,6 +900,7 @@ def regla(m, p, info):
         if m == "GET": return tiene(info, ["equipos"], "ver")
         return m == "POST" and p.endswith("/datos") and tiene(info, ["equipos"], "editar")
     if p.startswith("/api/repuestos") and m == "POST": return tiene(info, ["equipos"], "editar")
+    if p == "/api/calendario-excel" and m == "POST": return bool(info["permisos"])
     if m == "GET":
         if p.startswith("/api/actividades"): return tiene(info, ["actividades", "glpi", "informe"], "ver")
         return bool(info["permisos"])
@@ -1231,6 +1232,74 @@ async def guardar_repuestos(equipo_id: int, request: Request):
         cur.execute("DELETE FROM repuestos_equipo WHERE equipo_id=%s", (equipo_id,))
     conn.commit(); cur.close(); conn.close()
     return {"ok": True, "items": items}
+
+ESP_REFRIG = ("REFRIGERACION", "EVAPORADOR", "COMPRESOR", "AMONIACO", "CONDENSADOR", "GLICOL", "FREON", "CAVA")
+ESP_ELEC = ("TABLERO", "TRANSFORMADOR", "CELDA", "PLANTA ELECTRICA", "PLANTA DE EMERGENCIA", "FOTOVOLTAICO", "SONDA", "TRANSMISOR", "MEDIDOR")
+ESP_MECA = ("PLATAFORMA", "POLIPASTO", "BANDA", "ESTIBADOR", "GRILLETE", "FRENOS", "IZADO", "TRANSFERENCIA", "TANQUE", "DESCENSOR", "PUERTAS")
+
+def _esp_equipo(desc):
+    d = (desc or "").upper()
+    if any(k in d for k in ESP_ELEC): return "ELECTRICO"
+    if any(k in d for k in ESP_REFRIG): return "REFRIGERACION"
+    if any(k in d for k in ESP_MECA): return "METALMECANICO"
+    return "ELECTROMECANICO"
+
+def _area_equipo(area_id, planta):
+    if area_id == "AMB": return "PTAP" if (planta or "").upper() == "PTAP" else "PTAR"
+    return {"LB": "BENEFICIO", "DS": "DESPOSTE", "LOG": "LOGISTICA", "CO": "CORRALES", "SERV": "MANTENIMIENTO"}.get(area_id, "MANTENIMIENTO")
+
+@app.post("/api/calendario-excel")
+async def calendario_excel(request: Request):
+    try: d = await request.json()
+    except Exception: raise HTTPException(400, "Datos no válidos")
+    rows = [r for r in (d.get("rows") if isinstance(d.get("rows"), list) else [])[:5000] if isinstance(r, dict)]
+    if not rows: raise HTTPException(400, "Sin mantenimientos")
+    ids = sorted({int(r.get("eid")) for r in rows if str(r.get("eid", "")).lstrip("-").isdigit()})
+    conn = get_conn(); cur = conn.cursor()
+    cur.execute("SELECT id, area_id, planta, descripcion FROM equipos WHERE id = ANY(%s)", (ids,))
+    eqs = {x["id"]: x for x in cur.fetchall()}
+    cur.execute("SELECT equipo_id, datos FROM hojas_vida WHERE equipo_id = ANY(%s)", (ids,))
+    planes = {x["equipo_id"]: ((x["datos"] or {}).get("plan") or []) for x in cur.fetchall()}
+    cur.close(); conn.close()
+    import io, datetime
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.worksheet.datavalidation import DataValidation
+    wb = Workbook(); ws = wb.active; ws.title = "PLANEACION MTTO PREV"
+    head = ["FECHA ", "EQUIPO O DEPENDENCIA", "FRECUENCIA", "ACTIVIDAD", "JURICOM", "AREA", "ESPECIALIDAD", "MATERIALES", "RESPONSABLE"]
+    thin = Side(style="thin", color="FFBFBFBF"); borde = Border(left=thin, right=thin, top=thin, bottom=thin)
+    for i, h in enumerate(head, 1):
+        c = ws.cell(row=2, column=i, value=h)
+        c.font = Font(bold=True, color="FFFFFFFF"); c.fill = PatternFill("solid", fgColor="FF356854")
+        c.alignment = Alignment(horizontal="center", vertical="center"); c.border = borde
+    ws.row_dimensions[2].height = 22.5
+    rows.sort(key=lambda r: (str(r.get("f", "")), int(r.get("eid") or 0)))
+    n = 2
+    for r in rows:
+        try: eid = int(r.get("eid"))
+        except Exception: continue
+        e = eqs.get(eid)
+        if not e: continue
+        frec = str(r.get("frec", "")).upper()
+        acts = []
+        for fila in planes.get(eid, []):
+            if len(fila) > 2 and _frec_hoja(fila[2]) == frec and fila[1] and fila[1] not in acts: acts.append(fila[1])
+        actividad = "; ".join(acts) if acts else "MANTENIMIENTO PREVENTIVO " + frec
+        try: fecha = datetime.date.fromisoformat(str(r.get("f", ""))[:10])
+        except Exception: fecha = None
+        n += 1
+        vals = [fecha, e["descripcion"], frec, actividad, None, _area_equipo(e["area_id"], e.get("planta")), _esp_equipo(e["descripcion"]), None, None]
+        for i, v in enumerate(vals, 1):
+            c = ws.cell(row=n, column=i, value=v); c.border = borde
+            c.alignment = Alignment(vertical="center", wrap_text=i in (2, 4))
+            if i == 1: c.number_format = "dd/mm/yyyy"
+    for col, w in zip("ABCDEFGHI", (13.7, 48.4, 21.7, 40, 15.3, 25, 26.3, 22, 25.7)): ws.column_dimensions[col].width = w
+    ws.freeze_panes = "A3"; ws.auto_filter.ref = "A2:I%d" % max(n, 3)
+    last = max(n, 3) + 200
+    for col, lista in (("F", "BENEFICIO,CORRALES,PTAR,PTAP,DESPOSTE,LOGISTICA,ADMINSITRATIVO,MANTENIMIENTO"), ("G", "ELECTRICO,METALMECANICO,REFRIGERACION,ELECTROMECANICO,LOCATIVO,EXTERNO"), ("I", "JAIRO LOPEZ,EDGAR FLOREZ,MIGUEL GUTIERREZ,JOHN SOLANO,CAMILO NIEVES,SERGIO TORRA")):
+        dv = DataValidation(type="list", formula1='"%s"' % lista, allow_blank=True); ws.add_data_validation(dv); dv.add("%s3:%s%d" % (col, col, last))
+    buf = io.BytesIO(); wb.save(buf)
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 @app.get("/api/hojas-vida/{equipo_id}/archivo")
 def bajar_hoja_vida(equipo_id: int):
@@ -1866,7 +1935,7 @@ body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [o
         <button class="filt red on" id="cal-f-vencido" onclick="calFilt('VENCIDO')">&#128308; Vencidos</button>
         <button class="filt yellow on" id="cal-f-proximo" onclick="calFilt('PROXIMO')">&#9888; Próximos</button>
         <button class="filt green on" id="cal-f-ok" onclick="calFilt('OK')">&#9989; OK</button>
-        <button class="filt" onclick="calDescargarCSV()">&#128229; Descargar CSV</button>
+        <button class="filt" onclick="calDescargarCSV()">&#128229; Descargar Excel</button>
       </div>
       <div class="cal-header" id="cal-header"></div>
       <div class="cal-grid" id="cal-grid"></div>
@@ -2694,25 +2763,22 @@ function renderCalendar(){
   }).join('');
   document.getElementById('cal-day-detail').innerHTML='';
 }
-function calDescargarCSV(){
+async function calDescargarCSV(){
   const rows=[];
   calItems().forEach(({e,ar})=>calOcurr(e).forEach(o=>{
     if(!calFilters[o.estado]) return;
     const d=new Date(o.f+'T00:00:00');
-    if(d.getFullYear()===calYear&&d.getMonth()===calMonth-1) rows.push({f:o.f,ar:ar.id,pl:e.planta||'',cod:e.codigo||'',eq:e.descripcion,cat:e.categoria,fr:o.iv.frecuencia,ul:o.proy?'':(o.iv.ultima_fecha||''),es:o.proy?'PROYECTADO':o.estado});
+    if(d.getFullYear()===calYear&&d.getMonth()===calMonth-1) rows.push({f:o.f,eid:e.id,frec:o.iv.frecuencia});
   }));
   if(!rows.length){ alert('No hay mantenimientos en este mes con los filtros activos.'); return; }
-  rows.sort((a,b)=>a.f<b.f?-1:a.f>b.f?1:(a.ar<b.ar?-1:a.ar>b.ar?1:0));
-  const NL=String.fromCharCode(10), CR=String.fromCharCode(13);
-  const q=v=>'"'+String(v==null?'':v).split(CR).join(' ').split(NL).join(' ').split('"').join('""')+'"';
-  const head=['Fecha','Area','Planta','Codigo','Equipo','Categoria','Frecuencia','Ultima intervencion','Estado','Responsable','Fecha ejecucion','Observaciones'];
-  const lines=['sep=;',head.map(q).join(';')];
-  rows.forEach(r=>lines.push([r.f,r.ar,r.pl,r.cod,r.eq,r.cat,r.fr,r.ul,r.es,'','',''].map(q).join(';')));
   const meses=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
-  const blob=new Blob([String.fromCharCode(65279)+lines.join(NL)],{type:'text/csv;charset=utf-8;'});
-  const url=URL.createObjectURL(blob), l=document.createElement('a');
-  l.href=url; l.download='Mantenimientos_'+meses[calMonth-1]+'_'+calYear+'.csv';
-  document.body.appendChild(l); l.click(); document.body.removeChild(l); setTimeout(()=>URL.revokeObjectURL(url),1000);
+  try{
+    const r=await fetch('/api/calendario-excel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows:rows})});
+    if(!r.ok){ alert('No se pudo generar el Excel. Intenta de nuevo.'); return; }
+    const blob=await r.blob(), url=URL.createObjectURL(blob), l=document.createElement('a');
+    l.href=url; l.download='PLANEACION_MTTO_PREV_'+meses[calMonth-1]+'_'+calYear+'.xlsx';
+    document.body.appendChild(l); l.click(); document.body.removeChild(l); setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(e){ alert('Sin conexión. Intenta cuando tengas señal.'); }
 }
 function showCalDay(day,month,year){
   const items=[]; calItems().forEach(({e,ar})=>calOcurr(e).forEach(o=>{
