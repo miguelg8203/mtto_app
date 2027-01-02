@@ -892,15 +892,21 @@ def info_usuario(p):
 def tiene(info, secs, nivel):
     return any(RANGO.get(info["permisos"].get(s, ""), 0) >= RANGO[nivel] for s in secs)
 
+def puede_bajar(info):
+    """Descargas: admin, demo, o usuario con 'editar' en alguna seccion distinta de Registro."""
+    if info["rol"] != "user": return True
+    return any(RANGO.get(n, 0) >= RANGO["editar"] for s, n in info["permisos"].items() if s != "registro")
+
 def regla(m, p, info):
     if info["rol"] == "admin": return True
     if p.startswith("/api/usuarios") or p.startswith("/api/permisos") or p.startswith("/api/debug"): return False
     if p == "/api/me": return True
+    if p.endswith("/archivo") and p.startswith("/api/hojas-vida") and not puede_bajar(info): return False
     if p.startswith("/api/hojas-vida"):
         if m == "GET": return tiene(info, ["equipos"], "ver")
         return m == "POST" and p.endswith("/datos") and tiene(info, ["equipos"], "editar")
     if p.startswith("/api/repuestos") and m == "POST": return tiene(info, ["equipos"], "editar")
-    if p == "/api/calendario-excel" and m == "POST": return bool(info["permisos"])
+    if p == "/api/calendario-excel" and m == "POST": return bool(info["permisos"]) and puede_bajar(info)
     if m == "GET":
         if p.startswith("/api/actividades"): return tiene(info, ["actividades", "glpi", "informe"], "ver")
         return bool(info["permisos"])
@@ -1749,6 +1755,7 @@ textarea.form-control{resize:vertical;}
 /* AREA INDICATOR */
 .area-indicator{display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--s2);border:1px solid var(--bd);border-radius:8px;font-size:12px;color:var(--t);}
 .area-dot{width:8px;height:8px;border-radius:50%;}
+body.sindesc [onclick*="calDescargarCSV"],body.sindesc [onclick*="descargarActsCSV"],body.sindesc [onclick*="descargarActsPDF"],body.sindesc [onclick*="descargarInformePDF"],body.sindesc [onclick*="exportCSV"],body.sindesc [onclick*="exportPDF"],body.sindesc [onclick*="exportarDatos"],body.sindesc [onclick*="bajarHV"]{display:none!important;}
 body.demo [onclick*="act-file"],body.demo [onclick*="openActModal"],body.demo [onclick*="eliminarActividad"],body.demo [onclick*="openEqModal"],body.demo [onclick*="eliminarEquipo"],body.demo [onclick*="eliminarRegistro"],body.demo [onclick*="editarRegistro"],body.demo [onclick*="irRegistrar"],body.demo-rol [onclick*="goPage('registro'"]{display:none !important;}
 </style>
 </head>
@@ -3968,8 +3975,13 @@ async function refrescarSesion(){
   if('serviceWorker' in navigator) window.addEventListener('load',()=>{ navigator.serviceWorker.register('/sw.js').catch(()=>{}); });
 })();
 
+function puedeBajar(){
+  const ses=window._ses||{}; if(ses.rol!=='user') return true;
+  return Object.keys(ses.permisos||{}).some(k=>k!=='registro'&&((ses.permisos[k]==='editar')||(ses.permisos[k]==='total')));
+}
 function aplicarRol(){
   const ses=window._ses||{}, admin=ses.rol==='admin';
+  document.body.classList.toggle('sindesc',!puedeBajar());
   { const pp=document.querySelector('.page.on'); const kk=pp?pp.id.replace('page-',''):'dashboard'; ajustarSoloLectura(kk==='actividades'&&actTipo==='glpi'?'glpi':kk); }
   document.querySelectorAll('.nav-admin').forEach(n=>{ n.style.display = admin ? '' : 'none'; });
   document.querySelectorAll('.nav-item').forEach(n=>{
