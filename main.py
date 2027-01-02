@@ -893,9 +893,10 @@ def tiene(info, secs, nivel):
     return any(RANGO.get(info["permisos"].get(s, ""), 0) >= RANGO[nivel] for s in secs)
 
 def puede_bajar(info):
-    """Descargas: admin, demo, o usuario con 'editar' en alguna seccion distinta de Registro."""
+    """Descargas: admin, demo, o usuario con editar en secciones distintas de Registro/Actividades/GLPI, o con total."""
     if info["rol"] != "user": return True
-    return any(RANGO.get(n, 0) >= RANGO["editar"] for s, n in info["permisos"].items() if s != "registro")
+    return any((RANGO.get(n, 0) >= RANGO["editar"] and s not in ("registro", "actividades", "glpi")) or n == "total"
+               for s, n in info["permisos"].items())
 
 def regla(m, p, info):
     if info["rol"] == "admin": return True
@@ -3977,7 +3978,7 @@ async function refrescarSesion(){
 
 function puedeBajar(){
   const ses=window._ses||{}; if(ses.rol!=='user') return true;
-  return Object.keys(ses.permisos||{}).some(k=>k!=='registro'&&((ses.permisos[k]==='editar')||(ses.permisos[k]==='total')));
+  return Object.keys(ses.permisos||{}).some(k=>(ses.permisos[k]==='total')||(ses.permisos[k]==='editar'&&k!=='registro'&&k!=='actividades'&&k!=='glpi'));
 }
 function aplicarRol(){
   const ses=window._ses||{}, admin=ses.rol==='admin';
