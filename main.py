@@ -894,7 +894,8 @@ def tiene(info, secs, nivel):
 
 def puede_bajar(info):
     """Descargas: admin, demo, o usuario con editar en secciones distintas de Registro/Actividades/GLPI, o con total."""
-    if info["rol"] != "user": return True
+    if info["rol"] == "admin": return True
+    if info["rol"] == "demo": return False
     return any((RANGO.get(n, 0) >= RANGO["editar"] and s not in ("registro", "actividades", "glpi")) or n == "total"
                for s, n in info["permisos"].items())
 
@@ -3977,7 +3978,7 @@ async function refrescarSesion(){
 })();
 
 function puedeBajar(){
-  const ses=window._ses||{}; if(ses.rol!=='user') return true;
+  const ses=window._ses||{}; if(ses.rol==='demo') return false; if(ses.rol!=='user') return true;
   return Object.keys(ses.permisos||{}).some(k=>(ses.permisos[k]==='total')||(ses.permisos[k]==='editar'&&k!=='registro'&&k!=='actividades'&&k!=='glpi'));
 }
 function aplicarRol(){
